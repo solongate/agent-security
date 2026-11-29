@@ -6,6 +6,7 @@
 package sandbox
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,11 +33,32 @@ func TestWindowsLaunchRefusesToRunWhenNothingIsDenied(t *testing.T) {
 		t.Fatal("expected Launch to refuse when no path could be denied")
 	}
 	const want = "nothing was confined: no requested path could be denied, so the agent was not started"
-	if err.Error() != want || report.Err == nil || report.Err.Error() != want {
-		t.Fatalf("Launch error = %v and report error = %v, want %q", err, report.Err, want)
+	if !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), missing) ||
+		report.Err == nil || report.Err.Error() != err.Error() {
+		t.Fatalf("Launch error = %v and report error = %v, want refusal with path-specific cause", err, report.Err)
 	}
 	if _, statErr := os.Stat(marker); statErr == nil {
 		t.Error("the agent ran although nothing was confined")
+	}
+}
+
+func TestWindowsLaunchIncludesACLFailureAndDoesNotRun(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "ran.txt")
+	aclFailure := errors.New("icacls: Access is denied.")
+	runICACLS := func(path string, args ...string) error {
+		return aclFailure
+	}
+	report, err := launch(Plan{Deny: []string{dir}}, []string{"cmd", "/c", `echo ran > "` + marker + `"`}, nil, runICACLS)
+	if err == nil {
+		t.Fatal("expected Launch to refuse when the existing path cannot be denied")
+	}
+	if !strings.Contains(err.Error(), "nothing was confined") || !strings.Contains(err.Error(), filepath.Base(dir)) ||
+		!strings.Contains(err.Error(), "icacls: Access is denied.") || report.Err == nil || report.Err.Error() != err.Error() {
+		t.Fatalf("Launch error = %v and report error = %v, want refusal with path and icacls diagnostic", err, report.Err)
+	}
+	if _, statErr := os.Stat(marker); statErr == nil {
+		t.Error("the agent ran although its requested path could not be denied")
 	}
 }
 

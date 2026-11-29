@@ -344,12 +344,11 @@ func hasPrintableRun(b []byte, n int) bool {
 // decodedBase64Reader streams printable decoded tokens as a newline-separated
 // view, retaining at most one decoded token at a time.
 type decodedBase64Reader struct {
-	sources    []string
-	source     int
-	offset     int
-	current    []byte
-	emittedAny bool
-	separator  bool
+	sources         []string
+	source          int
+	offset          int
+	current         []byte
+	trailingNewline bool
 }
 
 func (r *decodedBase64Reader) nextToken() []byte {
@@ -380,28 +379,30 @@ func (r *decodedBase64Reader) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	if r.separator {
+	if r.trailingNewline {
 		p[0] = '\n'
-		r.separator = false
+		r.trailingNewline = false
 		return 1, nil
 	}
 	if len(r.current) > 0 {
 		n := copy(p, r.current)
 		r.current = r.current[n:]
+		if len(r.current) == 0 {
+			r.trailingNewline = true
+		}
 		return n, nil
 	}
 	next := r.nextToken()
 	if next == nil {
 		return 0, io.EOF
 	}
-	if r.emittedAny {
-		r.current = next
-		r.separator = true
-		return r.Read(p)
-	}
-	r.emittedAny = true
 	r.current = next
 	return r.Read(p)
+}
+
+func dlpPatternCanMatchAcrossDecodedTokens(re *regexp.Regexp) bool {
+	pattern := re.String()
+	return strings.Contains(pattern, `\s`) || strings.Contains(pattern, `(?s:`) || strings.Contains(pattern, `\n`)
 }
 
 func DLPScanViews(text string, cfg *DLPConfig) string {
@@ -434,15 +435,24 @@ func DLPScanViews(text string, cfg *DLPConfig) string {
 		if err != nil {
 			continue
 		}
-		for _, src := range customSources {
-			if re.MatchReader(bufio.NewReader(&decodedBase64Reader{sources: []string{src}})) {
-				name := c.Name
-				if name == "" {
-					name = "custom pattern"
-				}
-				consider(name)
-				break
+		if re.MatchReader(bufio.NewReader(&decodedBase64Reader{sources: customSources})) {
+			name := c.Name
+			if name == "" {
+				name = "custom pattern"
 			}
+			consider(name)
+		}
+	}
+	enabled := make(map[string]bool, len(cfg.Patterns))
+	for _, name := range cfg.Patterns {
+		enabled[name] = true
+	}
+	for _, pattern := range dlpPatterns {
+		if !enabled[pattern.Name] || !dlpPatternCanMatchAcrossDecodedTokens(pattern.Re) {
+			continue
+		}
+		if pattern.Re.MatchReader(bufio.NewReader(&decodedBase64Reader{sources: customSources})) {
+			consider(pattern.Name)
 		}
 	}
 

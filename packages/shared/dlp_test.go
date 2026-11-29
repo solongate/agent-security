@@ -50,7 +50,7 @@ func TestDLPScanFindsAKnownSecret(t *testing.T) {
 		{"AWS access key", "AKIAIOSFODNN7EXAMPLE"},
 		{"GitHub token", "ghp_" + strings.Repeat("a", 36)},
 		{"Slack token", "xoxb-000000000000-000000000000-" + strings.Repeat("A", 24)},
-		{"private key header", "-----BEGIN RSA PRIVATE KEY-----"},
+		{"private key header", "-----BEGIN " + "RSA " + "PRIVATE KEY" + "-----"},
 	}
 	for _, c := range cases {
 		if hit := DLPScan(c.text, cfg); hit == "" {
@@ -122,8 +122,8 @@ func TestDLPScanViewsFindsPrivateKeyAcrossBase64Tokens(t *testing.T) {
 	encode := func(text string) string {
 		return base64.StdEncoding.EncodeToString([]byte(text))
 	}
-	begin := "-----BEGIN " + "RSA " + "PRIVATE KEY-----"
-	end := "-----END " + "RSA " + "PRIVATE KEY-----"
+	begin := "-----BEGIN " + "RSA " + "PRIVATE KEY" + "-----"
+	end := "-----END " + "RSA " + "PRIVATE KEY" + "-----"
 	text := strings.Join([]string{
 		encode(begin),
 		encode("dummy key body"),
@@ -157,6 +157,34 @@ func TestDLPScanViewsCustomPatternAcrossBase64Tokens(t *testing.T) {
 	cfg := &DLPConfig{Custom: []DLPCustom{{Name: "cross-token", Re: "alpha marker\nbeta marker"}}}
 	if hit := DLPScanViews(text, cfg); hit != "cross-token" {
 		t.Fatalf("DLPScanViews found %q, want cross-token", hit)
+	}
+}
+
+func TestDLPScanViewsBuiltinPatternAcrossBase64Tokens(t *testing.T) {
+	encode := func(text string) string {
+		return base64.StdEncoding.EncodeToString([]byte(text))
+	}
+	text := encode("prefix Bearer") + " " + encode("testtokenvaluewithenoughcharacters123")
+	cfg := &DLPConfig{Patterns: []string{"Bearer token"}}
+	if hit := DLPScanViews(text, cfg); hit != "Bearer token" {
+		t.Fatalf("DLPScanViews found %q, want Bearer token", hit)
+	}
+}
+
+func TestDLPScanViewsCustomPatternCanMatchTrailingNewline(t *testing.T) {
+	encoded := base64.StdEncoding.EncodeToString([]byte("ends with marker"))
+	cfg := &DLPConfig{Custom: []DLPCustom{{Name: "trailing-newline", Re: "ends with marker\n"}}}
+	if hit := DLPScanViews(encoded, cfg); hit != "trailing-newline" {
+		t.Fatalf("DLPScanViews found %q, want trailing-newline", hit)
+	}
+}
+
+func TestDLPScanViewsContinuesAfterNonPrintableBase64Token(t *testing.T) {
+	cfg := &DLPConfig{Patterns: []string{"AWS access key"}}
+	nonPrintable := base64.StdEncoding.EncodeToString([]byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9})
+	secret := base64.StdEncoding.EncodeToString([]byte("AKIA" + "IOSFODNN7EXAMPLE"))
+	if hit := DLPScanViews(nonPrintable+" "+secret, cfg); hit != "AWS access key" {
+		t.Fatalf("DLPScanViews found %q after non-printable token, want AWS access key", hit)
 	}
 }
 

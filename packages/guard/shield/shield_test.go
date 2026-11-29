@@ -523,3 +523,26 @@ func TestShieldRunChildReportsSignalDeathsAbove128(t *testing.T) {
 		t.Errorf("a process that killed itself with SIGTERM should report %d, got %d", 128+15, got)
 	}
 }
+func TestShieldRunUsageNamesTheInvokedProgram(t *testing.T) {
+	origArgs, origStderr := os.Args, os.Stderr
+	defer func() { os.Args, os.Stderr = origArgs, origStderr }()
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	os.Args = []string{"/usr/local/bin/renamed-guard", "shield"}
+
+	if got := Run([]string{"shield"}); got != 1 {
+		t.Errorf("Run with no command = %d, want 1", got)
+	}
+	_ = w.Close()
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "usage: renamed-guard shield --") {
+		t.Errorf("usage line should name the invoked program, got %q", out)
+	}
+}

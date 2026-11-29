@@ -62,6 +62,75 @@ func TestWindowsLaunchIncludesACLFailureAndDoesNotRun(t *testing.T) {
 	}
 }
 
+func TestWindowsLaunchHelperProcess(t *testing.T) {
+	if os.Getenv("SOLONGATE_TEST_LAUNCH_HELPER") != "1" {
+		return
+	}
+	if err := os.WriteFile(os.Getenv("SOLONGATE_TEST_LAUNCH_MARKER"), []byte("ran"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func launchHelperEnv(marker string) []string {
+	env := append([]string(nil), os.Environ()...)
+	return append(env, "SOLONGATE_TEST_LAUNCH_HELPER=1", "SOLONGATE_TEST_LAUNCH_MARKER="+marker)
+}
+
+func TestWindowsLaunchRunsAndRemovesAppliedDenyRule(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "ran.txt")
+	var calls [][]string
+	runICACLS := func(path string, args ...string) error {
+		calls = append(calls, append([]string{path}, args...))
+		return nil
+	}
+	report, err := launch(Plan{Deny: []string{dir}}, []string{os.Args[0], "-test.run=^TestWindowsLaunchHelperProcess$"}, launchHelperEnv(marker), runICACLS)
+	if err != nil {
+		t.Fatalf("Launch returned error: %v", err)
+	}
+	if !report.Enforced {
+		t.Fatal("Launch report says the deny rule was not enforced")
+	}
+	if data, err := os.ReadFile(marker); err != nil || string(data) != "ran" {
+		t.Fatalf("agent marker = %q, read error = %v", data, err)
+	}
+	if len(calls) != 2 || calls[0][0] != dir || calls[0][1] != "/deny" ||
+		calls[1][0] != dir || calls[1][1] != "/remove:d" {
+		t.Fatalf("icacls calls = %v, want deny then cleanup for %q", calls, dir)
+	}
+}
+
+func TestWindowsLaunchReportsPartialDenialAndRuns(t *testing.T) {
+	first, second := t.TempDir(), t.TempDir()
+	marker := filepath.Join(t.TempDir(), "ran.txt")
+	var calls [][]string
+	runICACLS := func(path string, args ...string) error {
+		calls = append(calls, append([]string{path}, args...))
+		if path == second && args[0] == "/deny" {
+			return errors.New("icacls: Access is denied.")
+		}
+		return nil
+	}
+	report, err := launch(Plan{Deny: []string{first, second}}, []string{os.Args[0], "-test.run=^TestWindowsLaunchHelperProcess$"}, launchHelperEnv(marker), runICACLS)
+	if err != nil {
+		t.Fatalf("Launch returned error despite one applied deny rule: %v", err)
+	}
+	if !report.Enforced {
+		t.Fatal("Launch report says partial denial was not enforced")
+	}
+	if data, err := os.ReadFile(marker); err != nil || string(data) != "ran" {
+		t.Fatalf("agent marker = %q, read error = %v", data, err)
+	}
+	if !strings.Contains(strings.Join(report.Notes, " "), "not every path could be denied") {
+		t.Fatalf("Launch notes = %v, want partial-denial warning", report.Notes)
+	}
+	if len(calls) != 3 || calls[0][0] != first || calls[0][1] != "/deny" ||
+		calls[1][0] != second || calls[1][1] != "/deny" ||
+		calls[2][0] != first || calls[2][1] != "/remove:d" {
+		t.Fatalf("icacls calls = %v, want both deny attempts and cleanup of applied rule", calls)
+	}
+}
+
 func TestWindowsLaunchRequiresArgv(t *testing.T) {
 	_, err := Launch(Plan{}, nil, nil)
 	if err == nil {

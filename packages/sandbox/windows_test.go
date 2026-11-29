@@ -8,6 +8,7 @@ package sandbox
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -23,11 +24,16 @@ func TestWindowsLaunchRefusesWorkspaceConfinement(t *testing.T) {
 // a command that would leave a marker file must not run.
 func TestWindowsLaunchRefusesToRunWhenNothingIsDenied(t *testing.T) {
 	dir := t.TempDir()
-	marker := dir + `\ran.txt`
-	missing := dir + `\sg-definitely-missing`
-	_, err := Launch(Plan{Deny: []string{missing}}, []string{"cmd", "/c", "echo ran > " + marker}, nil)
+	marker := filepath.Join(dir, "ran.txt")
+	missing := filepath.Join(dir, "sg-definitely-missing")
+	command := `echo ran > "` + marker + `"`
+	report, err := Launch(Plan{Deny: []string{missing}}, []string{"cmd", "/c", command}, nil)
 	if err == nil {
 		t.Fatal("expected Launch to refuse when no path could be denied")
+	}
+	const want = "nothing was confined: no requested path could be denied, so the agent was not started"
+	if err.Error() != want || report.Err == nil || report.Err.Error() != want {
+		t.Fatalf("Launch error = %v and report error = %v, want %q", err, report.Err, want)
 	}
 	if _, statErr := os.Stat(marker); statErr == nil {
 		t.Error("the agent ran although nothing was confined")

@@ -20,7 +20,7 @@ func writeTestGuardBinary(t *testing.T, path string, exitCode int, stdout string
 		t.Fatal(err)
 	}
 	if runtime.GOOS != "windows" {
-		script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" != \"--sg-version\" ]; then exit 2; fi\nprintf '%%s' %q\nexit %d\n", stdout, exitCode)
+		script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" != \"--sg-version\" ]; then exit 2; fi\nprintf '%%s' '%s'\nexit %d\n", strings.ReplaceAll(stdout, "'", `'\''`), exitCode)
 		if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}

@@ -135,6 +135,31 @@ func TestDLPScanViewsFindsPrivateKeyAcrossBase64Tokens(t *testing.T) {
 	}
 }
 
+func TestDLPPEMMatcherAcceptsClosingDelimiter(t *testing.T) {
+	matcher := newDLPPEMMatcher()
+	matcher.feed([]byte("-----BEGIN " + "RSA " + "PRIVATE KEY"))
+	matcher.feed([]byte("-----"))
+	if matcher.found {
+		t.Fatal("matcher found a key before its end delimiter")
+	}
+	matcher.feed([]byte("\nkey body\n-----END " + "RSA " + "PRIVATE KEY"))
+	matcher.feed([]byte("-----"))
+	if !matcher.found {
+		t.Fatal("matcher missed a valid PEM end delimiter")
+	}
+}
+
+func TestDLPScanViewsCustomPatternAcrossBase64Tokens(t *testing.T) {
+	encode := func(text string) string {
+		return base64.StdEncoding.EncodeToString([]byte(text))
+	}
+	text := encode("alpha marker") + " " + encode("beta marker")
+	cfg := &DLPConfig{Custom: []DLPCustom{{Name: "cross-token", Re: "alpha marker\nbeta marker"}}}
+	if hit := DLPScanViews(text, cfg); hit != "cross-token" {
+		t.Fatalf("DLPScanViews found %q, want cross-token", hit)
+	}
+}
+
 func TestDLPScanViewsDoesNotStopAfterSixtyBase64Tokens(t *testing.T) {
 	cfg := allPatterns()
 

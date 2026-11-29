@@ -4,6 +4,7 @@
 package shared
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 )
@@ -114,6 +115,35 @@ func TestDLPScanViewsSeesThroughBase64(t *testing.T) {
 	encoded := "QUtJQUlPU0ZPRE5ON0VYQU1QTEU="
 	if hit := DLPScanViews("echo "+encoded, cfg); hit == "" {
 		t.Fatalf("DLPScanViews missed a base64-encoded secret")
+	}
+}
+
+func TestDLPScanViewsFindsPrivateKeyAcrossBase64Tokens(t *testing.T) {
+	encode := func(text string) string {
+		return base64.StdEncoding.EncodeToString([]byte(text))
+	}
+	begin := "-----BEGIN " + "RSA " + "PRIVATE KEY-----"
+	end := "-----END " + "RSA " + "PRIVATE KEY-----"
+	text := strings.Join([]string{
+		encode(begin),
+		encode("dummy key body"),
+		encode(end),
+	}, " ")
+	cfg := &DLPConfig{Patterns: []string{"Private key block"}}
+	if hit := DLPScanViews(text, cfg); hit != "Private key block" {
+		t.Fatalf("DLPScanViews found %q, want private key block", hit)
+	}
+}
+
+func TestDLPScanViewsDoesNotStopAfterSixtyBase64Tokens(t *testing.T) {
+	cfg := allPatterns()
+
+	// Seventy base64-looking tokens of noise ahead of a real encoded secret:
+	// the secret is the 71st token, past the old cap of 60.
+	noise := strings.Repeat("AAAAAAAAAAAAAAAA ", 70)
+	encoded := "QUtJQUlPU0ZPRE5ON0VYQU1QTEU="
+	if hit := DLPScanViews(noise+encoded, cfg); hit == "" {
+		t.Fatalf("DLPScanViews stopped scanning base64 after 60 tokens and missed the secret past them")
 	}
 }
 

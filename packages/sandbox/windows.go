@@ -44,6 +44,12 @@ func Launch(p Plan, argv []string, env []string) (Report, error) {
 		}
 	}
 	rep.Enforced = len(applied) > 0 || len(p.Deny) == 0
+	if !rep.Enforced {
+		// Refuse before the agent runs: starting it unconfined and reporting
+		// afterwards would let it reach the paths it was meant to be kept from.
+		rep.Err = errors.New("nothing was confined: no requested path could be denied, so the agent was not started")
+		return rep, rep.Err
+	}
 	if len(applied) < len(p.Deny) {
 		rep.Notes = append(rep.Notes, "not every path could be denied; `solongate policy protect list` says which")
 	}

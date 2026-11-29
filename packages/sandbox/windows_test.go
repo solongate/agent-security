@@ -19,6 +19,21 @@ func TestWindowsLaunchRefusesWorkspaceConfinement(t *testing.T) {
 	}
 }
 
+// When no requested deny ACE can be applied, the agent must not start at all:
+// a command that would leave a marker file must not run.
+func TestWindowsLaunchRefusesToRunWhenNothingIsDenied(t *testing.T) {
+	dir := t.TempDir()
+	marker := dir + `\ran.txt`
+	missing := dir + `\sg-definitely-missing`
+	_, err := Launch(Plan{Deny: []string{missing}}, []string{"cmd", "/c", "echo ran > " + marker}, nil)
+	if err == nil {
+		t.Fatal("expected Launch to refuse when no path could be denied")
+	}
+	if _, statErr := os.Stat(marker); statErr == nil {
+		t.Error("the agent ran although nothing was confined")
+	}
+}
+
 func TestWindowsLaunchRequiresArgv(t *testing.T) {
 	_, err := Launch(Plan{}, nil, nil)
 	if err == nil {

@@ -4,8 +4,12 @@
 package policy
 
 import (
+	"encoding/json"
+	"math"
 	"strings"
 	"testing"
+
+	"github.com/solongate/agent-security/packages/shared"
 )
 
 func TestToolPatternEmptyMatchesEverythingLikeAStar(t *testing.T) {
@@ -158,5 +162,72 @@ func TestJSTruthyMatchesJavaScript(t *testing.T) {
 		if JSTruthy(v) {
 			t.Errorf("JSTruthy(%#v)=true, JavaScript says false", v)
 		}
+	}
+}
+
+func TestJSToString(t *testing.T) {
+	cases := []struct {
+		name string
+		in   interface{}
+		want string
+	}{
+		{"nil", nil, "null"},
+		{"string", "hello", "hello"},
+		{"empty string", "", ""},
+		{"bool true", true, "true"},
+		{"bool false", false, "false"},
+		{"integer float", 42.0, "42"},
+		{"fractional float", 3.5, "3.5"},
+		{"slice", []interface{}{"a", 1.0, true, nil}, "a,1,true,null"},
+		{"empty map", map[string]interface{}{}, `{}`},
+		{"nil map", map[string]interface{}(nil), "null"},
+		{"flat map sorted keys", map[string]interface{}{"b": "two", "a": 1.0}, `{"a":1,"b":"two"}`},
+		{"nested map and slice", map[string]interface{}{"outer": map[string]interface{}{"flag": true, "items": []interface{}{1.0, "x"}, "none": nil}}, `{"outer":{"flag":true,"items":[1,"x"],"none":null}}`},
+		{"map preserves angle brackets and ampersand", map[string]interface{}{"expr": "a < b & c > d"}, `{"expr":"a < b & c > d"}`},
+		{"slice containing map", []interface{}{"prefix", map[string]interface{}{"k": "v"}}, `prefix,{"k":"v"}`},
+		{"fallback integer", 7, "7"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := JSToString(tc.in); got != tc.want {
+				t.Errorf("JSToString(%#v) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+
+	t.Run("unmarshalable map falls back without panicking", func(t *testing.T) {
+		if got := JSToString(map[string]interface{}{"bad": math.NaN()}); got == "" {
+			t.Error("JSToString returned empty string for unmarshalable map")
+		}
+	})
+}
+
+func TestConvertRulesToRegoAndEvaluateArgumentConstraintObjectIn(t *testing.T) {
+	pol := &shared.Policy{
+		Mode:  "denylist",
+		Rules: json.RawMessage(`[{"id":"deny-admin-payload","effect":"DENY","toolPattern":"ApiCall","enabled":true,"argumentConstraints":{"payload":{"$in":[{"role":"admin","level":1}]}}}]`),
+	}
+
+	rules, ok := ParsePolicyRules(pol.Rules)
+	if !ok {
+		t.Fatal("failed to parse policy rules")
+	}
+	regoSrc := ConvertRulesToRego(rules)
+	if strings.Contains(regoSrc, "map[") {
+		t.Fatalf("compiled Rego contains Go map formatting:\n%s", regoSrc)
+	}
+	if !strings.Contains(regoSrc, `input.arguments["payload"] in {{"level":1,"role":"admin"}}`) {
+		t.Fatalf("compiled Rego missing JSON object literal in $in set:\n%s", regoSrc)
+	}
+
+	matchingArgs := map[string]interface{}{"payload": map[string]interface{}{"role": "admin", "level": 1.0}}
+	if got := EvaluatePolicy(pol, matchingArgs, "ApiCall", "/tmp"); !strings.Contains(got, "deny-admin-payload") {
+		t.Errorf("expected matching object argument to be denied by OPA, got %q", got)
+	}
+
+	benignArgs := map[string]interface{}{"payload": map[string]interface{}{"role": "viewer", "level": 1.0}}
+	if got := EvaluatePolicy(pol, benignArgs, "ApiCall", "/tmp"); got != "" {
+		t.Errorf("expected non-matching object argument to be allowed, got %q", got)
 	}
 }

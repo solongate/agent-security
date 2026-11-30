@@ -102,7 +102,20 @@ func JSToString(v interface{}) string {
 			parts = append(parts, JSToString(item))
 		}
 		return strings.Join(parts, ",")
+	case map[string]interface{}:
+		// Render JSON objects as compact, key-sorted JSON rather than Go's
+		// map[k:v] syntax so rule descriptions stay readable and $in/$notIn
+		// argument constraints emit valid Rego object literals.
+		var b strings.Builder
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(t); err == nil {
+			return strings.TrimSuffix(b.String(), "\n")
+		}
+		return fmt.Sprintf("%v", t)
 	default:
+		// JSON decoding only produces the types handled above; %v remains
+		// as a last-resort fallback for non-JSON Go values.
 		return fmt.Sprintf("%v", t)
 	}
 }

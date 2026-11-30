@@ -63,6 +63,13 @@ func CollectChecks(ctx context.Context, c *client.Client) []Check {
 	return checks
 }
 
+// checkLock and userHomeDir are variables so unprivileged tests can simulate
+// immutable OS locks and home-directory lookup failures deterministically.
+var (
+	checkLock   = config.CheckLock
+	userHomeDir = os.UserHomeDir
+)
+
 // leftoverChecks reports what an older or newer build left behind. It stays
 // out of protectedCheck on purpose: that one returns nothing on a machine with
 // no protected paths, and these warnings matter on every machine.
@@ -74,7 +81,7 @@ func leftoverChecks() []Check {
 				"keys it added are being ignored by this build"})
 	}
 
-	if home, err := os.UserHomeDir(); err == nil {
+	if home, err := userHomeDir(); err == nil {
 		for _, name := range []string{"acc" + "ounts.json", "clou" + "d-guard.json"} {
 			stale := filepath.Join(home, ".solongate", name)
 			if _, err := os.Stat(stale); err != nil {
@@ -97,7 +104,7 @@ func protectedCheck(ctx context.Context, c *client.Client) []Check {
 	weakest := ""
 	locked := 0
 	for _, p := range paths {
-		l := config.CheckLock(p)
+		l := checkLock(p)
 		if l.Immutable {
 			locked++
 			continue
@@ -315,7 +322,7 @@ func clientChecks() []Check {
 
 	p := globalPaths()
 	if pathExists(p.antigravityDir) {
-		if pathExists(p.antigravityHooksPath) {
+		if isAntigravityGuardInstalled() {
 			checks = append(checks, Check{Name: "Antigravity hooks", OK: StateOK, Detail: registered})
 		} else {
 			checks = append(checks, Check{Name: "Antigravity hooks", OK: StateFail, Detail: missing})

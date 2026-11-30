@@ -98,8 +98,25 @@ func TestRecordWritesADenyEntryAndADenyFlag(t *testing.T) {
 	if err := json.Unmarshal(fb, &flag); err != nil {
 		t.Fatalf("deny flag is not valid json: %v", err)
 	}
-	if flag["tool"] != "Bash" || flag["id"] != "call-1" {
+	if flag["tool"] != "Bash" || flag["id"] != "call-1" || flag["fp"] == "" {
 		t.Errorf("deny flag = %v", flag)
+	}
+
+	home2 := t.TempDir()
+	t.Setenv("HOME", home2)
+	denied := call{Tool: "Bash", Args: map[string]interface{}{"command": "rm -rf /"}, SessionID: "s2", CallID: ""}
+	record(nil, false, denied, "claude-code", "claude", "too dangerous", time.Now())
+
+	fb2, err := os.ReadFile(filepath.Join(shared.ProjectFlagDir(), ".last-deny"))
+	if err != nil {
+		t.Fatalf("reading deny flag 2: %v", err)
+	}
+	var flag2 map[string]interface{}
+	if err := json.Unmarshal(fb2, &flag2); err != nil {
+		t.Fatalf("deny flag 2 is not valid json: %v", err)
+	}
+	if flag2["fp"] == "" || flag2["fp"] == nil {
+		t.Errorf("deny flag 2 missing fp when CallID is empty: %v", flag2)
 	}
 }
 

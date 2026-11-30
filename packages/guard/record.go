@@ -31,7 +31,7 @@ func observingDLP(sec *shared.Security) *observingCfg {
 func record(sec *shared.Security, hasSecurity bool, c call, agentType, agentName, reason string, started time.Time) {
 	recordDecision(sec, hasSecurity, c, agentType, agentName, reason, "DENY", started)
 
-	writeDenyFlag(shared.ProjectFlagDir(), c.Tool, c.CallID)
+	writeDenyFlag(shared.ProjectFlagDir(), c.Tool, c.CallID, c.Args)
 }
 
 func recordObserved(sec *shared.Security, hasSecurity bool, c call, agentType, agentName, reason string, started time.Time) {

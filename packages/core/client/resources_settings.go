@@ -57,6 +57,9 @@ func (s Settings) ClearRateLimitHistory(ctx context.Context) error {
 	return nil
 }
 
+// GuardStatus reports version and device-count summary for guard installations.
+// GetGuardStatus currently inspects only the local device, so DeviceCount is 1
+// and OutdatedCount is 0 or 1 until multi-device aggregation is implemented.
 type GuardStatus struct {
 	Latest        int  `json:"latest"`
 	Installed     *int `json:"installed"`
@@ -65,8 +68,14 @@ type GuardStatus struct {
 	OutdatedCount int  `json:"outdated_count"`
 }
 
+// GuardVersions returns the latest available guard version and this device's
+// currently installed version (or nil when not installed).
 var GuardVersions = func() (latest int, installed *int) { return 0, nil }
 
+// GetGuardStatus reports the local device's guard installation status.
+// This local client currently reasons about a single device only: DeviceCount
+// is always reported as 1, and OutdatedCount is 1 when installed < latest or 0
+// otherwise.
 func (s Settings) GetGuardStatus(ctx context.Context) (GuardStatus, error) {
 	latest, installed := GuardVersions()
 	out := GuardStatus{Latest: latest, Installed: installed, DeviceCount: 1}

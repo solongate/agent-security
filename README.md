@@ -200,6 +200,13 @@ have made it this far.
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/aloneangel45"><img src="https://avatars.githubusercontent.com/u/63845775?v=4?s=100" width="100px;" alt="Aloneangel20"/><br /><sub><b>Aloneangel20</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=aloneangel45" title="Code">💻</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/leninworld"><img src="https://avatars.githubusercontent.com/u/2639584?v=4?s=100" width="100px;" alt="Lenin Mookiah"/><br /><sub><b>Lenin Mookiah</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=leninworld" title="Code">💻</a></td>
     </tr>
+    <tr>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/saviourmk"><img src="https://avatars.githubusercontent.com/u/37152476?v=4?s=100" width="100px;" alt="Saviour"/><br /><sub><b>Saviour</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=saviourmk" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/brixtonpham"><img src="https://avatars.githubusercontent.com/u/117471232?v=4?s=100" width="100px;" alt="Brixton Pham"/><br /><sub><b>Brixton Pham</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=brixtonpham" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/lyn1dev"><img src="https://avatars.githubusercontent.com/u/78355114?v=4?s=100" width="100px;" alt="lyn1"/><br /><sub><b>lyn1</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=lyn1dev" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/dallars3"><img src="https://avatars.githubusercontent.com/u/47452609?v=4?s=100" width="100px;" alt="dallars3"/><br /><sub><b>dallars3</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=dallars3" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/biggdawg320"><img src="https://avatars.githubusercontent.com/u/13669959?v=4?s=100" width="100px;" alt="Jim Hall"/><br /><sub><b>Jim Hall</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=biggdawg320" title="Code">💻</a></td>
+    </tr>
   </tbody>
 </table>
 

@@ -5,6 +5,7 @@ package main
 
 import (
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,6 +71,19 @@ func readAuditEntries(t *testing.T) []map[string]interface{} {
 	return out
 }
 
+func readDenyFlag(t *testing.T) map[string]interface{} {
+	t.Helper()
+	fb, err := fs.ReadFile(os.DirFS(shared.ProjectFlagDir()), ".last-deny")
+	if err != nil {
+		t.Fatalf("reading deny flag: %v", err)
+	}
+	var flag map[string]interface{}
+	if err := json.Unmarshal(fb, &flag); err != nil {
+		t.Fatalf("deny flag is not valid json: %v", err)
+	}
+	return flag
+}
+
 func TestRecordWritesADenyEntryAndADenyFlag(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -89,17 +103,19 @@ func TestRecordWritesADenyEntryAndADenyFlag(t *testing.T) {
 		t.Errorf("session_id = %v, want s1", e["session_id"])
 	}
 
-	flagPath := filepath.Join(shared.ProjectFlagDir(), ".last-deny")
-	fb, err := os.ReadFile(flagPath)
-	if err != nil {
-		t.Fatalf("reading deny flag: %v", err)
-	}
-	var flag map[string]interface{}
-	if err := json.Unmarshal(fb, &flag); err != nil {
-		t.Fatalf("deny flag is not valid json: %v", err)
-	}
-	if flag["tool"] != "Bash" || flag["id"] != "call-1" {
+	flag := readDenyFlag(t)
+	if flag["tool"] != "Bash" || flag["id"] != "call-1" || flag["fp"] == "" {
 		t.Errorf("deny flag = %v", flag)
+	}
+
+	home2 := t.TempDir()
+	t.Setenv("HOME", home2)
+	denied := call{Tool: "Bash", Args: map[string]interface{}{"command": "rm -rf /"}, SessionID: "s2", CallID: ""}
+	record(nil, false, denied, "claude-code", "claude", "too dangerous", time.Now())
+
+	flag2 := readDenyFlag(t)
+	if flag2["fp"] == "" || flag2["fp"] == nil {
+		t.Errorf("deny flag 2 missing fp when CallID is empty: %v", flag2)
 	}
 }
 

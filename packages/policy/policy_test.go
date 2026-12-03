@@ -130,6 +130,19 @@ func TestFallbackEvaluateWhitelistAllowsOnMatchingRule(t *testing.T) {
 	}
 }
 
+func TestFallbackEvaluateAllowRuleRequiresEveryConstraint(t *testing.T) {
+	yes := true
+	rules := []PolicyRule{
+		{ID: "allow-ls-ok-urls", Effect: "ALLOW", Enabled: &yes,
+			CommandConstraints: &ListConstraints{Allowed: []string{"ls*"}},
+			URLConstraints:     &ListConstraints{Allowed: []string{"https://ok.example/*"}}},
+	}
+	got := FallbackEvaluate(rules, "whitelist", args("command", "ls -la", "url", "https://evil.example/x"), "Bash")
+	if got == "" {
+		t.Error("an ALLOW rule must require every constraint: the command matched but the URL it does not allow was accepted")
+	}
+}
+
 func TestFallbackEvaluateWhitelistBlocksWhenAllowRuleDoesNotMatch(t *testing.T) {
 	yes := true
 	rules := []PolicyRule{

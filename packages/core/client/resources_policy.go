@@ -181,8 +181,12 @@ func permissionKey(r PolicyRule) string {
 	return strings.Join(parts, ",")
 }
 
+// constraintsOf serializes every constraint that narrows which calls a rule
+// matches, for AddRule's duplicate check. Leaving one out would let AddRule
+// take a narrower existing rule for the broader one being added, and add
+// nothing.
 func constraintsOf(r PolicyRule) string {
-	raw, _ := json.Marshal([]any{r.CommandConstraints, r.PathConstraints, r.FilenameConstraints, r.URLConstraints})
+	raw, _ := json.Marshal([]any{r.CommandConstraints, r.PathConstraints, r.FilenameConstraints, r.URLConstraints, r.ArgumentConstraints})
 	return string(raw)
 }
 
@@ -221,7 +225,17 @@ func (p Policies) AddRule(ctx context.Context, id string, spec RuleSpec) (RuleMu
 	if err := resolveID(id, s.Policy); err != nil {
 		return RuleMutation{}, err
 	}
-	rules := append([]PolicyRule(nil), s.Policy.Rules.Items...)
+	rules := s.Policy.Rules.Items
+	entries, err := s.Policy.Rules.entries()
+	if err != nil {
+		return RuleMutation{}, err
+	}
+	// Rules this version cannot read still hold their ids, and a new rule
+	// sharing one would be revoked along with it.
+	ids := make([]string, 0, len(entries))
+	for _, e := range entries {
+		ids = append(ids, entryID(e))
+	}
 
 	effect := spec.Effect
 	if effect == "" {
@@ -243,7 +257,7 @@ func (p Policies) AddRule(ctx context.Context, id string, spec RuleSpec) (RuleMu
 	}
 
 	rule := PolicyRule{
-		ID:                nextRuleID(rules),
+		ID:                nextRuleID(ids),
 		Description:       describeRule(effect, spec),
 		Effect:            effect,
 		Priority:          priority,
@@ -284,7 +298,10 @@ func (p Policies) AddRule(ctx context.Context, id string, spec RuleSpec) (RuleMu
 	}
 
 	for i := range rules {
+		// A disabled rule decides nothing, so it is no stand-in for the
+		// enabled one asked for.
 		if rules[i].Effect == rule.Effect && rules[i].ToolPattern == rule.ToolPattern &&
+			rules[i].Enabled == rule.Enabled &&
 			permissionKey(rules[i]) == permissionKey(rule) &&
 			constraintsOf(rules[i]) == constraintsOf(rule) {
 			existing := rules[i]
@@ -292,9 +309,11 @@ func (p Policies) AddRule(ctx context.Context, id string, spec RuleSpec) (RuleMu
 		}
 	}
 
-	rules = append(rules, rule)
-
-	s.Policy.Rules = Rules{Items: rules}
+	raw, err := json.Marshal(rule)
+	if err != nil {
+		return RuleMutation{}, err
+	}
+	s.Policy.Rules = rulesFromRaw(append(entries, raw))
 	if err := writeStore(s); err != nil {
 		return RuleMutation{}, err
 	}
@@ -309,19 +328,25 @@ func (p Policies) RevokeRule(ctx context.Context, id, ruleID string) (RuleMutati
 	if err := resolveID(id, s.Policy); err != nil {
 		return RuleMutation{}, err
 	}
-	kept := make([]PolicyRule, 0, len(s.Policy.Rules.Items))
+	entries, err := s.Policy.Rules.entries()
+	if err != nil {
+		return RuleMutation{}, err
+	}
+	// Every other entry goes back exactly as it was stored, including the
+	// ones this version cannot read.
+	kept := make([]json.RawMessage, 0, len(entries))
 	found := false
-	for _, r := range s.Policy.Rules.Items {
-		if r.ID == ruleID {
+	for _, e := range entries {
+		if entryID(e) == ruleID {
 			found = true
 			continue
 		}
-		kept = append(kept, r)
+		kept = append(kept, e)
 	}
 	if !found {
 		return RuleMutation{}, fmt.Errorf("no rule %s in this policy. `solongate policy show local` lists them.", ruleID)
 	}
-	s.Policy.Rules = Rules{Items: kept}
+	s.Policy.Rules = rulesFromRaw(kept)
 	if err := writeStore(s); err != nil {
 		return RuleMutation{}, err
 	}

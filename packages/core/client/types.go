@@ -78,8 +78,16 @@ func (r *Rules) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &elems); err != nil {
 		return err
 	}
-	r.Raw = elems
-	for _, e := range elems {
+	*r = rulesFromRaw(elems)
+	return nil
+}
+
+// rulesFromRaw decodes each stored entry into Items, counting the ones this
+// version cannot read, and keeps the entries themselves in Raw, which is what
+// MarshalJSON writes back.
+func rulesFromRaw(raw []json.RawMessage) Rules {
+	r := Rules{Raw: raw}
+	for _, e := range raw {
 		var rule PolicyRule
 		if json.Unmarshal(e, &rule) != nil {
 			r.Unreadable++
@@ -87,7 +95,36 @@ func (r *Rules) UnmarshalJSON(b []byte) error {
 		}
 		r.Items = append(r.Items, rule)
 	}
-	return nil
+	return r
+}
+
+// entries returns every rule as it is stored, the ones this version cannot
+// read included. A change to the list has to start from these, not from
+// Items: rewriting it from Items alone drops the unreadable rules, and any
+// field a newer version added to the rest.
+func (r Rules) entries() ([]json.RawMessage, error) {
+	if r.Raw != nil {
+		return append([]json.RawMessage(nil), r.Raw...), nil
+	}
+	out := make([]json.RawMessage, 0, len(r.Items))
+	for _, item := range r.Items {
+		b, err := json.Marshal(item)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+// entryID reads the id of a stored rule, whether or not the rest of it is
+// readable by this version, or "" when it has none.
+func entryID(e json.RawMessage) string {
+	var probe struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(e, &probe)
+	return probe.ID
 }
 
 func (r Rules) MarshalJSON() ([]byte, error) {

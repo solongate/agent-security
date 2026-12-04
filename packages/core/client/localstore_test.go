@@ -241,19 +241,20 @@ func TestResolveID(t *testing.T) {
 
 func TestNextRuleID(t *testing.T) {
 	cases := []struct {
-		name  string
-		rules []PolicyRule
-		want  string
+		name string
+		ids  []string
+		want string
 	}{
 		{"no rules", nil, "rule-1"},
-		{"sequential", []PolicyRule{{ID: "rule-1"}, {ID: "rule-2"}}, "rule-3"},
-		{"a gap", []PolicyRule{{ID: "rule-1"}, {ID: "rule-5"}}, "rule-6"},
-		{"non-matching ids are ignored", []PolicyRule{{ID: "custom-id"}, {ID: "rule-2"}}, "rule-3"},
-		{"out of order", []PolicyRule{{ID: "rule-9"}, {ID: "rule-1"}}, "rule-10"},
+		{"sequential", []string{"rule-1", "rule-2"}, "rule-3"},
+		{"a gap", []string{"rule-1", "rule-5"}, "rule-6"},
+		{"non-matching ids are ignored", []string{"custom-id", "rule-2"}, "rule-3"},
+		{"out of order", []string{"rule-9", "rule-1"}, "rule-10"},
+		{"a rule with no id", []string{"", "rule-4"}, "rule-5"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := nextRuleID(c.rules); got != c.want {
+			if got := nextRuleID(c.ids); got != c.want {
 				t.Errorf("nextRuleID=%q, want %q", got, c.want)
 			}
 		})

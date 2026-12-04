@@ -5,6 +5,7 @@ package client
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -105,8 +106,165 @@ func TestReadStoreRefusesATamperedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := readStore(); err == nil {
-		t.Error("a file edited outside SolonGate was accepted without complaint")
+	if _, err := readStore(); !errors.Is(err, errUntrustedPolicy) {
+		t.Errorf("a file edited outside SolonGate: got err=%v, want errUntrustedPolicy", err)
+	}
+}
+
+// rewritePolicyDoc reads the policy file as a generic document, lets edit
+// change it, and writes it back without signing it, the way an edit that
+// bypasses SolonGate would.
+func rewritePolicyDoc(t *testing.T, edit func(doc map[string]any)) {
+	t.Helper()
+	raw, err := os.ReadFile(PolicyPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	edit(doc)
+	body, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(PolicyPath(), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// writePolicyFile writes doc as policy.json exactly as given, without this
+// machine signing it.
+func writePolicyFile(t *testing.T, doc map[string]any) {
+	t.Helper()
+	body, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(config.Dir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(PolicyPath(), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReadStoreRefusesAStrippedSignature(t *testing.T) {
+	newHome(t)
+	if err := writeStore(stored{Policy: &PolicySet{ID: "local", Name: "local"}, envelope: true}); err != nil {
+		t.Fatalf("writeStore: %v", err)
+	}
+
+	// This machine has signed policy.json before, so an unsigned one had its
+	// signature removed. The guard refuses such a file; the client used to read
+	// it, and sign whatever it said on the next write.
+	rewritePolicyDoc(t, func(doc map[string]any) {
+		delete(doc, "_sig")
+		delete(doc, "_sig_pub")
+	})
+
+	_, err := readStore()
+	if !errors.Is(err, errUntrustedPolicy) {
+		t.Fatalf("got err=%v, want errUntrustedPolicy for a stripped signature", err)
+	}
+	if !strings.Contains(err.Error(), "carries no signature") {
+		t.Errorf("the error does not say what is wrong with the file: %v", err)
+	}
+}
+
+func TestReadStoreReportsAMalformedSignatureAsTampering(t *testing.T) {
+	newHome(t)
+	if err := writeStore(stored{Policy: &PolicySet{ID: "local", Name: "local"}, envelope: true}); err != nil {
+		t.Fatalf("writeStore: %v", err)
+	}
+	rewritePolicyDoc(t, func(doc map[string]any) { doc["_sig"] = "%not-base64%" })
+
+	// The rest of the file is valid JSON, so calling it a syntax error would
+	// send the user looking for the wrong problem.
+	_, err := readStore()
+	if !errors.Is(err, errUntrustedPolicy) {
+		t.Fatalf("got err=%v, want errUntrustedPolicy for an undecodable signature", err)
+	}
+	if strings.Contains(err.Error(), "not valid JSON") || !strings.Contains(err.Error(), "signature cannot be decoded") {
+		t.Errorf("an undecodable signature should be reported as one: %v", err)
+	}
+}
+
+func TestReadStoreRefusesASignedFileWithNoKeyToCheckIt(t *testing.T) {
+	newHome(t)
+	other, err := pcrypto.GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := pcrypto.SignDocument(other, map[string]any{"policy": map[string]any{"id": "local", "name": "local"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writePolicyFile(t, doc)
+
+	// Signed, but not by this machine, which has no key: it cannot be a file
+	// written before signing existed, so it is not ours.
+	if _, err := readStore(); !errors.Is(err, errUntrustedPolicy) {
+		t.Fatalf("got err=%v, want errUntrustedPolicy for a signature this machine cannot check", err)
+	}
+	if pcrypto.HasKeyPair(cryptoDir()) {
+		t.Error("reading the policy created a signing key")
+	}
+}
+
+func TestReadStoreRefusesInvalidJSON(t *testing.T) {
+	newHome(t)
+	if err := os.MkdirAll(config.Dir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(PolicyPath(), []byte(`{"policy":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := readStore()
+	if !errors.Is(err, errUntrustedPolicy) || !strings.Contains(err.Error(), "not valid JSON") {
+		t.Fatalf("got err=%v, want errUntrustedPolicy saying the file is not valid JSON", err)
+	}
+}
+
+func TestReadStoreAcceptsAnUnsignedFileWithoutCreatingASigningKey(t *testing.T) {
+	newHome(t)
+	writePolicyFile(t, map[string]any{
+		"policy":   map[string]any{"id": "local", "name": "local"},
+		"security": map[string]any{"protectedPaths": []string{"/tmp/keep"}},
+	})
+
+	// An unsigned file on a machine with no signing key predates signing, and
+	// still loads. Reading it must not create the key: the guard would then see
+	// a keyed machine and refuse the very same file until something rewrote it.
+	for i := 0; i < 2; i++ {
+		s, err := readStore()
+		if err != nil {
+			t.Fatalf("read %d: %v", i+1, err)
+		}
+		if s.Policy == nil || s.Policy.ID != "local" {
+			t.Fatalf("read %d: got %+v, want the local policy", i+1, s.Policy)
+		}
+		if pcrypto.HasKeyPair(cryptoDir()) {
+			t.Fatalf("read %d: reading the policy created a signing key", i+1)
+		}
+	}
+
+	// The first write keys the machine and signs the file, which then reads
+	// back as trusted.
+	s, err := readStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeStore(s); err != nil {
+		t.Fatalf("writeStore: %v", err)
+	}
+	if !pcrypto.HasKeyPair(cryptoDir()) {
+		t.Fatal("writing the policy did not create a signing key")
+	}
+	if _, err := readStore(); err != nil {
+		t.Errorf("the policy did not read back after it was signed: %v", err)
 	}
 }
 

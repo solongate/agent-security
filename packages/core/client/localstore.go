@@ -367,10 +367,10 @@ func resolveID(id string, p *PolicySet) error {
 
 var ruleNumber = regexp.MustCompile(`^rule-(\d+)$`)
 
-func nextRuleID(rules []PolicyRule) string {
+func nextRuleID(ids []string) string {
 	max := 0
-	for _, r := range rules {
-		if m := ruleNumber.FindStringSubmatch(r.ID); m != nil {
+	for _, id := range ids {
+		if m := ruleNumber.FindStringSubmatch(id); m != nil {
 			if n, err := strconv.Atoi(m[1]); err == nil && n > max {
 				max = n
 			}

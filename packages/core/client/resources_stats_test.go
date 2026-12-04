@@ -87,6 +87,9 @@ func TestTimeseriesFiltersByPeriod(t *testing.T) {
 	if total, _ := sum(""); total != 1 {
 		t.Errorf("default (1 day) period total = %d, want 1", total)
 	}
+	if total, _ := sum("24h"); total != 1 {
+		t.Errorf("24h period total = %d, want 1", total)
+	}
 	if total, denied := sum("7d"); total != 2 || denied != 1 {
 		t.Errorf("7d period total/denied = %d/%d, want 2/1", total, denied)
 	}
@@ -117,12 +120,65 @@ func TestTimeseriesGranularityLabelAndAverage(t *testing.T) {
 		t.Errorf("AvgEvalTimeM = %v, want 2.3", hourly.Timeseries[0].AvgEvalTimeM)
 	}
 
+	explicitHourly, err := s.Timeseries(context.Background(), "", "1h")
+	if err != nil {
+		t.Fatalf("Timeseries: %v", err)
+	}
+	if explicitHourly.Granularity != "hour" {
+		t.Errorf("Granularity = %q, want hour", explicitHourly.Granularity)
+	}
+
 	daily, err := s.Timeseries(context.Background(), "", "1d")
 	if err != nil {
 		t.Fatalf("Timeseries: %v", err)
 	}
 	if daily.Granularity != "day" {
 		t.Errorf("Granularity = %q, want day", daily.Granularity)
+	}
+}
+
+func TestTimeseriesRejectsUnknownPeriodsAndGranularities(t *testing.T) {
+	newHome(t)
+	writeLogLines(t, `{"ts":"`+tsAgo(time.Minute)+`","tool":"Bash","decision":"ALLOW"}`)
+	s := StatsClient{&Client{}}
+
+	cases := []struct {
+		period, granularity, wantErr string
+	}{
+		{"", "", ""},
+		{"24h", "", ""},
+		{"7d", "", ""},
+		{"30d", "", ""},
+		{"all", "", ""},
+		{"", "1h", ""},
+		{"", "1d", ""},
+		{"7d", "1d", ""},
+		{"7day", "", `unknown period "7day": use 24h, 7d, 30d or all`},
+		{"30days", "", `unknown period "30days": use 24h, 7d, 30d or all`},
+		{"week", "", `unknown period "week": use 24h, 7d, 30d or all`},
+		{"7D", "", `unknown period "7D": use 24h, 7d, 30d or all`},
+		{"24", "", `unknown period "24": use 24h, 7d, 30d or all`},
+		{"", "daily", `unknown granularity "daily": use 1h or 1d`},
+		{"", "day", `unknown granularity "day": use 1h or 1d`},
+		{"", "hour", `unknown granularity "hour": use 1h or 1d`},
+		{"", "1D", `unknown granularity "1D": use 1h or 1d`},
+	}
+	for _, c := range cases {
+		out, err := s.Timeseries(context.Background(), c.period, c.granularity)
+		if c.wantErr == "" {
+			if err != nil {
+				t.Errorf("Timeseries(%q, %q): %v", c.period, c.granularity, err)
+			} else if len(out.Timeseries) != 1 {
+				t.Errorf("Timeseries(%q, %q) has %d points, want 1", c.period, c.granularity, len(out.Timeseries))
+			}
+			continue
+		}
+		if err == nil || err.Error() != c.wantErr {
+			t.Errorf("Timeseries(%q, %q) error = %v, want %q", c.period, c.granularity, err, c.wantErr)
+		}
+		if out.Timeseries != nil {
+			t.Errorf("Timeseries(%q, %q) returned points with its error", c.period, c.granularity)
+		}
 	}
 }
 

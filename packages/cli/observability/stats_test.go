@@ -167,6 +167,18 @@ func TestRunStatsTimeseries(t *testing.T) {
 	}
 }
 
+func TestRunStatsTimeseriesRejectsAnUnknownPeriod(t *testing.T) {
+	newHome(t)
+	c := client.New()
+	code, err := RunStats(context.Background(), c, cliutil.Parse([]string{"timeseries", "--period", "30days"}))
+	if code != 1 {
+		t.Errorf("code = %d, want 1", code)
+	}
+	if err == nil || !strings.Contains(err.Error(), `unknown period "30days"`) {
+		t.Errorf("err = %v, want it to name the unknown period", err)
+	}
+}
+
 func TestRunStatsDrift(t *testing.T) {
 	cases := []struct {
 		name string

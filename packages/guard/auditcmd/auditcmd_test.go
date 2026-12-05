@@ -503,3 +503,53 @@ func TestRunEmittedPayloadGatedByRedactsOutputCallback(t *testing.T) {
 		}
 	})
 }
+
+func TestRunTruncatesLongStringsNestedInArguments(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	long := strings.Repeat("x", 9000)
+	// batch is five 8100-rune strings that share one 8000-rune budget. The total
+	// stdin stays under the 64 KiB pipe buffer, because withAuditIO writes it
+	// all before Run starts reading.
+	batch := strings.TrimSuffix(strings.Repeat(`"`+strings.Repeat("y", 8100)+`",`, 5), ",")
+	stdin := `{"tool_name":"Write","tool_input":{"edits":[{"text":"` + long + `"}],"meta":{"body":"` + long + `"},"batch":[` + batch + `]},"tool_response":{"content":"ok"},"session_id":"sess1"}`
+	finish := withAuditIO(t, stdin)
+	code := Run(nil, func(string) bool { return true })
+	finish()
+
+	if code != 0 {
+		t.Fatalf("Run() = %d, want 0", code)
+	}
+	entry := readLastAuditLogEntry(t)
+	args, ok := entry["arguments"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("arguments = %v, want object", entry["arguments"])
+	}
+	edits, _ := args["edits"].([]interface{})
+	if len(edits) != 1 {
+		t.Fatalf("edits = %v, want one element", args["edits"])
+	}
+	text, _ := edits[0].(map[string]interface{})["text"].(string)
+	if n := len([]rune(text)); n != 8001 {
+		t.Errorf("nested edits[0].text has %d runes, want 8001 (8000 + ellipsis)", n)
+	}
+	meta, _ := args["meta"].(map[string]interface{})
+	body, _ := meta["body"].(string)
+	if n := len([]rune(body)); n != 8001 {
+		t.Errorf("nested meta.body has %d runes, want 8001 (8000 + ellipsis)", n)
+	}
+
+	items, _ := args["batch"].([]interface{})
+	if len(items) != 5 {
+		t.Fatalf("batch has %d elements, want 5", len(items))
+	}
+	total := 0
+	for _, x := range items {
+		s, _ := x.(string)
+		total += len([]rune(s))
+	}
+	if total > 8000+len(items) {
+		t.Errorf("batch strings total %d runes, want at most %d (one 8000-rune budget per argument)", total, 8000+len(items))
+	}
+}

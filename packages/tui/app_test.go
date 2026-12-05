@@ -205,6 +205,25 @@ func TestAppUpdateGenMsgMatchIsForwarded(t *testing.T) {
 	}
 }
 
+func TestAppNavigationDropsResultFromLeftPanel(t *testing.T) {
+	fake := &basicPanel{}
+	withRegistry(t, SectionLive, func(Deps) Panel { return fake })
+	withRegistry(t, SectionPolicies, func(Deps) Panel { return fake })
+	a := New(Deps{})
+	a.splashDone = true
+	a.Init()
+	a.focus = focusNav
+	stale := a.gen
+
+	a.Update(tea.KeyMsg{Type: tea.KeyDown})
+	fake.updates = nil
+
+	a.Update(genMsg{gen: stale})
+	if len(fake.updates) != 0 {
+		t.Errorf("stale result from the left panel was forwarded (%d updates), want 0", len(fake.updates))
+	}
+}
+
 func TestAppRemountBumpsGeneration(t *testing.T) {
 	fake := &basicPanel{}
 	withRegistry(t, SectionLive, func(Deps) Panel { return fake })

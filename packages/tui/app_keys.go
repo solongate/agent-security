@@ -27,10 +27,10 @@ func (a *App) onKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		switch {
 		case key == tea.KeyUp:
 			a.section = (a.section - 1 + sectionCount) % sectionCount
-			return a, a.mount()
+			return a, a.remount()
 		case key == tea.KeyDown:
 			a.section = (a.section + 1) % sectionCount
-			return a, a.mount()
+			return a, a.remount()
 		case key == tea.KeyRight || key == tea.KeyEnter || key == tea.KeyTab:
 			a.focus = focusPanel
 			return a, nil

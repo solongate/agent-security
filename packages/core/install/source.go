@@ -11,7 +11,7 @@ import (
 )
 
 var ErrNoHookSource = errors.New(
-	"the OpenCode plugin was not found next to this binary; this binary is meant to run from, or beside, a checkout of this repo")
+	"the OpenCode plugin was not found next to this binary; build it inside a checkout of this repo (packages/hooks/platforms) or set SOLONGATE_HOOKS_DIR to packages/hooks")
 
 func hookSourceDir() (string, bool) {
 	for _, dir := range hookSourceCandidates() {
@@ -40,9 +40,10 @@ func hookSourceCandidates() []string {
 		out = append(out, packageCandidates(dir)...)
 	}
 
-	if cwd, err := os.Getwd(); err == nil {
-		out = append(out, packageCandidates(cwd)...)
-	}
+	// The working directory is deliberately not searched: any ancestor of it
+	// may hold an attacker-placed plugin file, and that file would be baked
+	// into the install as the OpenCode plugin. Only the binary's own
+	// distribution (or SOLONGATE_HOOKS_DIR) is trusted.
 	return out
 }
 

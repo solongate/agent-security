@@ -23,7 +23,7 @@ func UserProtectedCheck(toolName string, args map[string]interface{}, sec *share
 	norm := make([]string, 0, len(sec.ProtectedPaths))
 	for _, p := range sec.ProtectedPaths {
 		if p = strings.TrimSpace(p); p != "" {
-			norm = append(norm, NormPath(filepath.Clean(p)))
+			norm = append(norm, NormPath(resolveLinks(filepath.Clean(p))))
 		}
 	}
 	if len(norm) == 0 {
@@ -98,14 +98,65 @@ func underProtected(raw string, norm []string) string {
 	if raw == "" {
 		return ""
 	}
-	np := NormPath(filepath.Clean(raw))
-	for _, p := range norm {
+	// The literal path is checked first, then the path the kernel would open.
+	// Without the second check a symlink elsewhere that points into a protected
+	// directory reads as an unprotected path (issue #247).
+	clean := filepath.Clean(raw)
+	if hit := matchUnder(NormPath(clean), norm); hit != "" {
+		return hit
+	}
+	if filepath.IsAbs(clean) {
+		if real := resolveLinks(clean); real != clean {
+			return matchUnder(NormPath(real), norm)
+		}
+	}
+	return ""
+}
 
+func matchUnder(np string, norm []string) string {
+	for _, p := range norm {
 		if np == p || strings.HasPrefix(np, p+"/") {
 			return p
 		}
 	}
 	return ""
+}
+
+// resolveLinks returns p with every symlink in it followed, as the kernel
+// would when opening it. A final component that does not exist yet (a file
+// about to be written) is kept, but its parents are still resolved, so
+// writing through a link to a missing file is caught too. A dangling link is
+// followed to its target, which EvalSymlinks cannot do on its own. Falls back
+// to the cleaned path when nothing can be resolved.
+func resolveLinks(p string) string {
+	const maxHops = 255
+	p = filepath.Clean(p)
+	rest := ""
+	cur := p
+	for hops := 0; hops < maxHops; hops++ {
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			if rest == "" {
+				return real
+			}
+			return filepath.Join(real, rest)
+		}
+		if fi, err := os.Lstat(cur); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			if target, err := os.Readlink(cur); err == nil {
+				if !filepath.IsAbs(target) {
+					target = filepath.Join(filepath.Dir(cur), target)
+				}
+				cur = filepath.Clean(target)
+				continue
+			}
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+		cur = parent
+	}
+	return p
 }
 
 func protectedReason(named, hit string) string {

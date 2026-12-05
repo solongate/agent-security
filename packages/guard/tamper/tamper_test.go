@@ -540,3 +540,39 @@ func TestTamperCheckQuotedHeredocCLIInvocation(t *testing.T) {
 		}
 	}
 }
+
+// argsInvokeCLI used to read only five fixed keys, so a CLI invocation under any
+// other key, or one level deeper inside params, was allowed.
+func TestTamperCheckBlocksCLIInvocationUnderAnyKey(t *testing.T) {
+	cases := []struct {
+		name string
+		args map[string]interface{}
+	}{
+		{"unlisted top-level key", map[string]interface{}{"input": "solongate policy mode off"}},
+		{"nested under params", map[string]interface{}{"params": map[string]interface{}{"command": "solongate policy mode off"}}},
+		{"nested under params with unlisted key", map[string]interface{}{"params": map[string]interface{}{"input": "solongate policy mode off"}}},
+	}
+	for _, c := range cases {
+		if Check("Bash", c.args) == "" {
+			t.Errorf("%s: allowed CLI invocation hidden under an unlisted field", c.name)
+		}
+	}
+}
+
+// Free-text fields on an exec tool are prose, so a sentence that starts with
+// "solongate" there must not be refused. The command itself is still checked.
+func TestTamperCheckAllowsSolongateProseInFreeTextFields(t *testing.T) {
+	cases := []struct {
+		name string
+		args map[string]interface{}
+	}{
+		{"description", map[string]interface{}{"command": "go test ./...", "description": "solongate policy mode off is what we disabled"}},
+		{"commit message", map[string]interface{}{"command": "git commit -m done", "message": "solongate policy mode off"}},
+		{"nested free text", map[string]interface{}{"params": map[string]interface{}{"command": "go vet ./...", "body": "solongate status"}}},
+	}
+	for _, c := range cases {
+		if got := Check("Bash", c.args); got != "" {
+			t.Errorf("%s: ordinary prose refused: %s", c.name, got)
+		}
+	}
+}

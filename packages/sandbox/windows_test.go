@@ -27,8 +27,7 @@ func TestWindowsLaunchRefusesToRunWhenNothingIsDenied(t *testing.T) {
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "ran.txt")
 	missing := filepath.Join(dir, "sg-definitely-missing")
-	command := `echo ran > "` + marker + `"`
-	report, err := Launch(Plan{Deny: []string{missing}}, []string{"cmd", "/c", command}, nil)
+	report, err := Launch(Plan{Deny: []string{missing}}, []string{os.Args[0], "-test.run=^TestWindowsLaunchHelperProcess$"}, launchHelperEnv(marker))
 	if err == nil {
 		t.Fatal("expected Launch to refuse when no path could be denied")
 	}
@@ -49,7 +48,7 @@ func TestWindowsLaunchIncludesACLFailureAndDoesNotRun(t *testing.T) {
 	runICACLS := func(path string, args ...string) error {
 		return aclFailure
 	}
-	report, err := launch(Plan{Deny: []string{dir}}, []string{"cmd", "/c", `echo ran > "` + marker + `"`}, nil, runICACLS)
+	report, err := launch(Plan{Deny: []string{dir}}, []string{os.Args[0], "-test.run=^TestWindowsLaunchHelperProcess$"}, launchHelperEnv(marker), runICACLS)
 	if err == nil {
 		t.Fatal("expected Launch to refuse when the existing path cannot be denied")
 	}

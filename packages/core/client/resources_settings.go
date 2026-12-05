@@ -193,12 +193,25 @@ func validateSandboxDir(dir string) (string, error) {
 		return "", errors.New("the directory must be an absolute path, like /home/you/projects/thing")
 	}
 	dir = filepath.Clean(dir)
-	if dir == string(filepath.Separator) {
+	// The guards compare where the path really points: a symlink to home or to /
+	// is the same directory under another name. A path that does not exist yet
+	// keeps its cleaned form here; the Stat below refuses it anyway.
+	resolved := dir
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		resolved = r
+	}
+	if resolved == string(filepath.Separator) {
 		return "", errors.New(`"/" as a sandbox confines nothing`)
 	}
-	if home, err := os.UserHomeDir(); err == nil && filepath.Clean(home) == dir {
-		return "", errors.New("the home directory cannot be a sandbox: it holds ~/.ssh and every " +
-			"other project, which is what a sandbox exists to keep the agent out of")
+	if home, err := os.UserHomeDir(); err == nil {
+		realHome := filepath.Clean(home)
+		if r, err := filepath.EvalSymlinks(home); err == nil {
+			realHome = r
+		}
+		if filepath.Clean(home) == resolved || realHome == resolved {
+			return "", errors.New("the home directory cannot be a sandbox: it holds ~/.ssh and every " +
+				"other project, which is what a sandbox exists to keep the agent out of")
+		}
 	}
 	st, err := os.Stat(dir)
 	if err != nil {

@@ -4,8 +4,11 @@
 package shared
 
 import (
+	"hash/fnv"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode/utf16"
 )
@@ -26,12 +29,36 @@ func EnsureSGDir() error {
 	return nil
 }
 
+// userHomeDir and currentUser are variables so tests can make each home
+// lookup fail deterministically.
+var (
+	userHomeDir = os.UserHomeDir
+	currentUser = user.Current
+)
+
 func SGDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		home = os.Getenv("HOME")
+	return filepath.Join(homeDir(), ".solongate")
+}
+
+// homeDir tries each independent source of the home directory in turn.
+// os.UserHomeDir only reads one environment variable: $HOME on Linux and
+// macOS, %USERPROFILE% on Windows. So $HOME is a second source on Windows
+// only, and on Linux and macOS the next real source is the account record,
+// which does not depend on the environment. Without it, a container that
+// starts the guard with no $HOME gets a relative .solongate in whatever
+// directory the agent was started from, and each start directory sees its
+// own empty policy and audit log.
+func homeDir() string {
+	if home, err := userHomeDir(); err == nil {
+		return home
 	}
-	return filepath.Join(home, ".solongate")
+	if home := os.Getenv("HOME"); home != "" {
+		return home
+	}
+	if u, err := currentUser(); err == nil {
+		return u.HomeDir
+	}
+	return ""
 }
 
 func AgentKey(agent string) string {
@@ -50,22 +77,15 @@ func AgentKey(agent string) string {
 	return b.String()
 }
 
+// ProjectKey maps a project directory to the short name of its directory
+// under ~/.solongate/projects. It is the standard FNV-1a hash of the
+// directory, hex-encoded, so the same directory always maps to the same
+// name. The hash runs over the directory's bytes, so ASCII paths keep the
+// exact names the old hand-rolled loop gave them.
 func ProjectKey(dir string) string {
-	var h uint32 = 0x811c9dc5
-	for _, u := range utf16.Encode([]rune(dir)) {
-		h ^= uint32(u)
-		h = h + ((h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24))
-	}
-	const hexDigits = "0123456789abcdef"
-	if h == 0 {
-		return "0"
-	}
-	var out []byte
-	for h > 0 {
-		out = append([]byte{hexDigits[h&0xf]}, out...)
-		h >>= 4
-	}
-	return string(out)
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(dir))
+	return strconv.FormatUint(uint64(h.Sum32()), 16)
 }
 
 func ProjectFlagDir() string {

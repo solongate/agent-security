@@ -4,7 +4,9 @@
 package shared
 
 import (
+	"errors"
 	"os"
+	"os/user"
 	"path/filepath"
 	"testing"
 )
@@ -83,12 +85,74 @@ func TestProjectKeyIsStableAndDistinct(t *testing.T) {
 	}
 }
 
-func TestSGDirUsesHomeDir(t *testing.T) {
+// TestProjectKeyMatchesFNV1a pins the names ProjectKey produces, so a
+// change to the hash cannot silently rename existing project directories.
+// The ASCII values are the ones the old hand-rolled loop produced. A
+// non-ASCII path hashes differently than it did: the old loop fed the hash
+// UTF-16 units, while standard FNV-1a runs over the directory's bytes.
+func TestProjectKeyMatchesFNV1a(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"", "811c9dc5"},
+		{"/home/user/project-a", "c78eeed"},
+		{"/home/user/project-b", "978ea34"},
+		{"/tmp/x", "ff28930c"},
+		{"a", "e40c292c"},
+		{"/home/user/Ünïcode", "635b7886"},
+	}
+	for _, tc := range cases {
+		if got := ProjectKey(tc.in); got != tc.want {
+			t.Errorf("ProjectKey(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// stubHomeLookups replaces both home lookups for one test.
+func stubHomeLookups(t *testing.T, home func() (string, error), current func() (*user.User, error)) {
+	t.Helper()
+	oldHome, oldCurrent := userHomeDir, currentUser
+	userHomeDir, currentUser = home, current
+	t.Cleanup(func() { userHomeDir, currentUser = oldHome, oldCurrent })
+}
+
+func failingUserHomeDir() (string, error) { return "", errors.New("$HOME is not defined") }
+
+func unusedCurrentUser() (*user.User, error) {
+	return nil, errors.New("the account record should not be needed")
+}
+
+func TestSGDirUsesTheUserHomeDir(t *testing.T) {
+	home := t.TempDir()
+	stubHomeLookups(t, func() (string, error) { return home, nil }, unusedCurrentUser)
+	if got, want := SGDir(), filepath.Join(home, ".solongate"); got != want {
+		t.Errorf("SGDir() = %q, want %q", got, want)
+	}
+}
+
+func TestSGDirFallsBackToHOMEWhenUserHomeDirFails(t *testing.T) {
+	// The Windows case: os.UserHomeDir reads %USERPROFILE%, so $HOME can
+	// still name the home when that is unset.
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	got := SGDir()
-	if filepath.Base(got) != ".solongate" {
-		t.Errorf("SGDir() = %q, want a path ending in .solongate", got)
+	stubHomeLookups(t, failingUserHomeDir, unusedCurrentUser)
+	if got, want := SGDir(), filepath.Join(home, ".solongate"); got != want {
+		t.Errorf("SGDir() = %q, want %q", got, want)
+	}
+}
+
+func TestSGDirFallsBackToTheAccountHomeWhenNoVariableIsSet(t *testing.T) {
+	// The Linux and macOS case: os.UserHomeDir is $HOME, so with $HOME unset
+	// both environment lookups come back empty and only the account record
+	// still knows the home.
+	accountHome := t.TempDir()
+	t.Setenv("HOME", "")
+	stubHomeLookups(t, failingUserHomeDir, func() (*user.User, error) {
+		return &user.User{HomeDir: accountHome}, nil
+	})
+	if got, want := SGDir(), filepath.Join(accountHome, ".solongate"); got != want {
+		t.Errorf("SGDir() = %q, want %q", got, want)
 	}
 }
 

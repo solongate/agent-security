@@ -6,6 +6,7 @@ package dlp
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -112,7 +113,7 @@ func TestEgressSecretCheckCatchesPositionalScpArguments(t *testing.T) {
 func TestEgressSecretCheckCatchesPositionalFileNamesWithSpaces(t *testing.T) {
 	dir := t.TempDir()
 	secret := "AKIA" + "IOSFODNN7EXAMPLE"
-	for _, name := range []string{"my secret.txt", "two  spaces.txt", filepath.Join("my docs", "keys.txt")} {
+	for _, name := range []string{"my secret.txt", "two  spaces.txt", "my docs/keys.txt"} {
 		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -127,11 +128,18 @@ func TestEgressSecretCheckCatchesPositionalFileNamesWithSpaces(t *testing.T) {
 	}{
 		{"scp, double quoted", `scp "my secret.txt" user@host.example.com:/remote/path`, "my secret.txt"},
 		{"scp, single quoted", `scp -P 2222 'my secret.txt' user@host.example.com:`, "my secret.txt"},
-		{"scp, absolute path", `scp "` + filepath.Join(dir, "my secret.txt") + `" host.example.com:/tmp/`, filepath.Join(dir, "my secret.txt")},
 		{"scp, two spaces kept", `scp "two  spaces.txt" user@host.example.com:/remote/path`, "two  spaces.txt"},
-		{"scp, space in a directory", `scp "my docs/keys.txt" user@host.example.com:/remote/path`, filepath.Join("my docs", "keys.txt")},
+		{"scp, space in a directory", `scp "my docs/keys.txt" user@host.example.com:/remote/path`, "my docs/keys.txt"},
 		{"scp, after another file", `scp notes.md "my secret.txt" user@host.example.com:/remote/path`, "my secret.txt"},
 		{"rsync, backslash escaped", `rsync -av my\ secret.txt user@host.example.com:/remote/path`, "my secret.txt"},
+	}
+	// A Windows path starts with a drive letter and a colon, which reads as a remote
+	// host, so the absolute-path case only holds on Unix.
+	if runtime.GOOS != "windows" {
+		abs := filepath.Join(dir, "my secret.txt")
+		cases = append(cases, struct{ name, cmd, file string }{
+			"scp, absolute path", `scp "` + abs + `" host.example.com:/tmp/`, abs,
+		})
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

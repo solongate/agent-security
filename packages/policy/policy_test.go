@@ -277,6 +277,33 @@ func TestSortRulesByPriority(t *testing.T) {
 			}
 		})
 	}
+
+	// With 12 or fewer elements sort.Slice falls back to insertion sort, which keeps ties in
+	// order anyway, so the short cases above would still pass if SliceStable became Slice.
+	// This list is long enough that an unstable sort reorders the ties.
+	t.Run("ties keep their written order in a longer list", func(t *testing.T) {
+		var rules []PolicyRule
+		var want50, want100 []string
+		for i := 0; i < 16; i++ {
+			id := string(rune('a' + i))
+			if i%2 == 0 {
+				rules = append(rules, PolicyRule{ID: id}) // unset, so 100
+				want100 = append(want100, id)
+			} else {
+				rules = append(rules, PolicyRule{ID: id, Priority: 50})
+				want50 = append(want50, id)
+			}
+		}
+		sortRulesByPriority(rules)
+		var got []string
+		for _, r := range rules {
+			got = append(got, r.ID)
+		}
+		want := append(want50, want100...)
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Fatalf("order = %v, want %v", got, want)
+		}
+	})
 }
 
 func TestBuildPolicyInputExtractsEverything(t *testing.T) {

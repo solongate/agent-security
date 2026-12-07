@@ -104,6 +104,15 @@ and the agent says so rather than quietly working around it.
 | **Protected paths** | A path the OS itself refuses the agent, rather than a rule matched against the words in a tool call. |
 | **Sandbox** | The agent's whole root is a new, minimal filesystem holding only the project; everything else is not refused, it is not there. |
 
+For execution tools, policy inspection also reads statically named scripts invoked
+through recognized interpreters, including absolute and relative interpreter paths,
+`source`, and `.`. Shell syntax identifies command positions so ordinary arguments,
+comments, and quoted command-like text do not consume the scan budget. Common
+execution wrappers such as `env`, `sudo`, and `command` are recognized with known
+options. Inspection reads at most three regular files of up to 64 KiB each; missing
+or oversized files are skipped. Dynamic words, unsupported wrapper options, and
+unparseable shell syntax are outside this static referenced-file inspection.
+
 ## The CLI
 
 ```
@@ -206,6 +215,11 @@ have made it this far.
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/lyn1dev"><img src="https://avatars.githubusercontent.com/u/78355114?v=4?s=100" width="100px;" alt="lyn1"/><br /><sub><b>lyn1</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=lyn1dev" title="Code">💻</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/dallars3"><img src="https://avatars.githubusercontent.com/u/47452609?v=4?s=100" width="100px;" alt="dallars3"/><br /><sub><b>dallars3</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=dallars3" title="Code">💻</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/biggdawg320"><img src="https://avatars.githubusercontent.com/u/13669959?v=4?s=100" width="100px;" alt="Jim Hall"/><br /><sub><b>Jim Hall</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=biggdawg320" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/harshdubey1234"><img src="https://avatars.githubusercontent.com/u/226176768?v=4?s=100" width="100px;" alt="HARSH DUBEY"/><br /><sub><b>HARSH DUBEY</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=harshdubey1234" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/s1reyash"><img src="https://avatars.githubusercontent.com/u/123615823?v=4?s=100" width="100px;" alt="Shreeyassh"/><br /><sub><b>Shreeyassh</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=s1reyash" title="Code">💻</a></td>
+    </tr>
+    <tr>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/Pybsama"><img src="https://avatars.githubusercontent.com/u/294532706?v=4?s=100" width="100px;" alt="sama Pyb"/><br /><sub><b>sama Pyb</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=Pybsama" title="Code">💻</a></td>
     </tr>
   </tbody>
 </table>

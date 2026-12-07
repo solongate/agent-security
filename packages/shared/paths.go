@@ -6,6 +6,7 @@ package shared
 import (
 	"hash/fnv"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -28,12 +29,36 @@ func EnsureSGDir() error {
 	return nil
 }
 
+// userHomeDir and currentUser are variables so tests can make each home
+// lookup fail deterministically.
+var (
+	userHomeDir = os.UserHomeDir
+	currentUser = user.Current
+)
+
 func SGDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		home = os.Getenv("HOME")
+	return filepath.Join(homeDir(), ".solongate")
+}
+
+// homeDir tries each independent source of the home directory in turn.
+// os.UserHomeDir only reads one environment variable: $HOME on Linux and
+// macOS, %USERPROFILE% on Windows. So $HOME is a second source on Windows
+// only, and on Linux and macOS the next real source is the account record,
+// which does not depend on the environment. Without it, a container that
+// starts the guard with no $HOME gets a relative .solongate in whatever
+// directory the agent was started from, and each start directory sees its
+// own empty policy and audit log.
+func homeDir() string {
+	if home, err := userHomeDir(); err == nil {
+		return home
 	}
-	return filepath.Join(home, ".solongate")
+	if home := os.Getenv("HOME"); home != "" {
+		return home
+	}
+	if u, err := currentUser(); err == nil {
+		return u.HomeDir
+	}
+	return ""
 }
 
 func AgentKey(agent string) string {

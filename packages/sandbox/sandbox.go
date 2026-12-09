@@ -53,7 +53,7 @@ func DefaultRuntimeRead() []string {
 	}
 }
 
-func DefaultRuntimeWrite(home string) []string { return nil }
+func DefaultRuntimeWrite() []string { return nil }
 
 func DefaultRuntimeDevices() []string {
 	return []string{

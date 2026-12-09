@@ -6,6 +6,7 @@ package audit
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -43,6 +44,25 @@ func newTestAudit(t *testing.T) *Audit {
 	t.Helper()
 	newHome(t)
 	return newAudit(tui.Deps{Client: client.New()})
+}
+
+func TestOrDash(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"empty", "", "-"},
+		{"non-empty", "x", "x"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := orDash(tc.in); got != tc.want {
+				t.Errorf("orDash(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
 }
 
 func TestNextToken(t *testing.T) {
@@ -304,6 +324,26 @@ func TestAuditCurrent(t *testing.T) {
 	p.sel = 99
 	if r, ok := p.current(rows); !ok || r.id != "c" {
 		t.Errorf("current() with out-of-range sel = %+v, %v, want clamped to last row c", r, ok)
+	}
+}
+
+func TestAuditEntryEmptyEvalAndRuleUseDashPlaceholders(t *testing.T) {
+	p := newTestAudit(t)
+	p.view = "detail"
+	p.list = &client.AuditList{
+		Entries: []client.AuditEntry{{
+			ID: "empty-fields", ToolName: "Bash", Decision: "ALLOW",
+			CreatedAt: "2026-01-01T00:00:00Z",
+		}},
+		Total: 1,
+	}
+
+	view := p.View(tui.PanelContext{Cols: 120, Rows: 20})
+	normalized := strings.Join(strings.Fields(view), " ")
+	for _, cell := range []string{"eval -", "rule -"} {
+		if !strings.Contains(normalized, cell) {
+			t.Errorf("entry with empty fields = %q, want exact placeholder cell %q", view, cell)
+		}
 	}
 }
 

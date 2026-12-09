@@ -88,9 +88,10 @@ func TestStreamLineSelectedUsesThemeSelect(t *testing.T) {
 }
 
 func TestStreamLineNoEvalMsShowsPlaceholder(t *testing.T) {
-	line := StreamLine(StreamRow{Decision: "ALLOW", Tool: "bash"}, false, false, 200)
-	if !strings.Contains(line, ", ") {
-		t.Errorf("StreamLine() with nil EvalMs = %q, want the \", \" placeholder", line)
+	line := StreamLine(StreamRow{Decision: "ALLOW", Tool: "bash", Permission: "READ"}, false, false, 200)
+	wantCells := PadEnd("READ", 5) + PadEnd("-", 7) + PadEnd("-", 12)
+	if !strings.Contains(line, wantCells) {
+		t.Errorf("StreamLine() with nil EvalMs = %q, want fixed-width permission/eval/agent cells %q", line, wantCells)
 	}
 }
 

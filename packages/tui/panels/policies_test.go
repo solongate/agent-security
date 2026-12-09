@@ -18,6 +18,35 @@ func testCtx(p *Policies) tui.PanelContext {
 	return tui.PanelContext{Deps: p.deps, Cols: p.cols, Rows: p.rows, Focused: p.focused, Gen: p.gen}
 }
 
+func TestPoliciesRuleViewEmptyFieldsUseDashPlaceholder(t *testing.T) {
+	p := newTestPolicies(t)
+	p.view = viewRule
+	p.rules = []ruleDoc{{rule: client.PolicyRule{ID: "r1"}}}
+
+	view := p.View(tui.PanelContext{Cols: 100, Rows: 20})
+	for _, field := range []string{"Effect", "Match"} {
+		t.Run(field, func(t *testing.T) {
+			var row string
+			for _, line := range strings.Split(view, "\n") {
+				if strings.Contains(line, field) {
+					row = line
+					break
+				}
+			}
+			if row == "" {
+				t.Fatalf("%s row not found in view:\n%s", field, view)
+			}
+			if strings.Contains(row, ", ") {
+				t.Errorf("%s row contains comma placeholder: %q", field, row)
+			}
+			normalized := strings.Join(strings.Fields(row), " ")
+			if !strings.Contains(normalized, field+" -") {
+				t.Errorf("%s row does not contain exact placeholder cell %q: %q", field, field+" -", row)
+			}
+		})
+	}
+}
+
 func TestFieldsForExcludesPermsExceptForPathAndFilename(t *testing.T) {
 	cases := []struct {
 		name     string

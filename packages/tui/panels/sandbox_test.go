@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -22,6 +23,39 @@ func sbHome(t *testing.T) *client.Client {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	return client.New()
+}
+
+func TestSandboxViewWithoutNetworkUsesDashPlaceholder(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	p := NewSandbox(tui.Deps{})
+	p.loaded = true
+	p.boxes = []shared.Sandbox{{ID: "001", Dir: "/tmp/project", Network: false}}
+
+	view := p.View(tui.PanelContext{Cols: 80, Rows: 30})
+	var row string
+	for _, line := range strings.Split(view, "\n") {
+		if strings.Contains(line, "/tmp/project") {
+			row = line
+			break
+		}
+	}
+	if row == "" {
+		t.Fatalf("sandbox row not found in view:\n%s", view)
+	}
+	checks := []struct {
+		name string
+		ok   bool
+	}{
+		{"no comma placeholder", !strings.Contains(row, ", ")},
+		{"dash placeholder", strings.Contains(row, "-    ")},
+	}
+	for _, check := range checks {
+		t.Run(check.name, func(t *testing.T) {
+			if !check.ok {
+				t.Errorf("sandbox row = %q", row)
+			}
+		})
+	}
 }
 
 func TestAtLeastZero(t *testing.T) {

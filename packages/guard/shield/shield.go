@@ -167,7 +167,28 @@ func shieldProxyHandler(upstream *url.URL) http.HandlerFunc {
 			w.Header()[k] = vv
 		}
 		w.WriteHeader(upRes.StatusCode)
-		_, _ = io.Copy(w, upRes.Body)
+		shieldCopyFlushing(w, upRes.Body)
+	}
+}
+
+// shieldCopyFlushing relays the upstream body and flushes after every chunk.
+// A streamed Messages API reply is a series of server-sent events; without the
+// flush they sit in the server's write buffer, so the agent sees nothing until
+// the buffer fills or the whole reply is done.
+func shieldCopyFlushing(w http.ResponseWriter, body io.Reader) {
+	rc := http.NewResponseController(w)
+	buf := make([]byte, 32*1024)
+	for {
+		n, err := body.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return
+			}
+			_ = rc.Flush()
+		}
+		if err != nil {
+			return
+		}
 	}
 }
 

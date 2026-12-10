@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -29,7 +30,9 @@ func shieldLog(format string, a ...interface{}) {
 func Run(args []string) int {
 	cmdArgs := shieldCommandArgs(args)
 	if len(cmdArgs) == 0 {
-		shieldLog("usage: solongate-guard shield -- <command> [args...]")
+		// Use the name the binary was invoked under, so a renamed or
+		// symlinked copy prints usage that matches how the user ran it.
+		shieldLog("usage: %s shield -- <command> [args...]", filepath.Base(os.Args[0]))
 		return 1
 	}
 

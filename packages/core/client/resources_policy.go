@@ -362,7 +362,6 @@ func (p Policies) Active(ctx context.Context, agentID string) (ActivePolicy, err
 	switch l.DLP.Mode {
 	case LayerBlock:
 		out.Security.DLPBlock = rules
-		out.Security.DLPRedact = rules
 	case LayerRedact:
 		out.Security.DLPRedact = rules
 	case LayerDetect:

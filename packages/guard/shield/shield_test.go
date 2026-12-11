@@ -498,6 +498,50 @@ func TestShieldProxyHandlerSkipsRedactionForNonJSONBodies(t *testing.T) {
 	}
 }
 
+func TestShieldProxyHandlerRedactsAMixedCaseJSONBodyBeyondSystemAndMessageObjects(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	secret := "AKIA" + "IOSFODNN7EXAMPLE"
+
+	var gotBody []byte
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotBody, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	upstreamURL, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := shieldProxyHandler(upstreamURL)
+
+	reqBody := `{"tools":[{"name":"deploy","description":"uses ` + secret + `"}],` +
+		`"messages":["plain string ` + secret + `"]}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(reqBody))
+	req.Header.Set("Content-Type", "Application/JSON")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	var parsed map[string]interface{}
+	if err := json.Unmarshal(gotBody, &parsed); err != nil {
+		t.Fatalf("the body the upstream received is not valid JSON: %v (%s)", err, gotBody)
+	}
+	tools, _ := parsed["tools"].([]interface{})
+	if len(tools) != 1 {
+		t.Fatalf("expected 1 tool to reach the upstream, got %d", len(tools))
+	}
+	if d, _ := tools[0].(map[string]interface{})["description"].(string); strings.Contains(d, secret) {
+		t.Errorf("the secret in a top-level field other than system reached the upstream unredacted: %q", d)
+	}
+	msgs, _ := parsed["messages"].([]interface{})
+	if len(msgs) != 1 {
+		t.Fatalf("expected 1 message to reach the upstream, got %d", len(msgs))
+	}
+	if s, _ := msgs[0].(string); strings.Contains(s, secret) {
+		t.Errorf("the secret in a plain string message reached the upstream unredacted: %q", s)
+	}
+}
+
 func TestShieldRunChildReturnsTheExitCode(t *testing.T) {
 	cases := []struct {
 		name string
@@ -521,5 +565,28 @@ func TestShieldRunChildReportsSignalDeathsAbove128(t *testing.T) {
 	got := shieldRunChild([]string{"sh", "-c", "kill -TERM $$"}, "")
 	if got != 128+15 {
 		t.Errorf("a process that killed itself with SIGTERM should report %d, got %d", 128+15, got)
+	}
+}
+func TestShieldRunUsageNamesTheInvokedProgram(t *testing.T) {
+	origArgs, origStderr := os.Args, os.Stderr
+	defer func() { os.Args, os.Stderr = origArgs, origStderr }()
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	os.Args = []string{"/usr/local/bin/renamed-guard", "shield"}
+
+	if got := Run([]string{"shield"}); got != 1 {
+		t.Errorf("Run with no command = %d, want 1", got)
+	}
+	_ = w.Close()
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "usage: renamed-guard shield --") {
+		t.Errorf("usage line should name the invoked program, got %q", out)
 	}
 }

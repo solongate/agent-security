@@ -15,6 +15,12 @@ import (
 
 var trailingSep = regexp.MustCompile(`[\\/]+$`)
 
+// resolveLocalLogDir returns the folder for the configured
+// security.localLogs.path. It requires an absolute path: a relative path is
+// not an error and is not resolved against the working directory. It silently
+// falls back to the default local-logs folder under the SolonGate directory,
+// and no warning is logged. An empty path returns "" and the caller uses the
+// default folder.
 func resolveLocalLogDir(raw string) string {
 	dir := trailingSep.ReplaceAllString(strings.TrimSpace(raw), "")
 	if dir == "" {

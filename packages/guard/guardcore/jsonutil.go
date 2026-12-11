@@ -4,7 +4,10 @@
 package guardcore
 
 import (
+	"bytes"
 	"encoding/json"
+	"hash/fnv"
+	"strconv"
 
 	"github.com/solongate/agent-security/packages/policy"
 )
@@ -53,4 +56,29 @@ func JsOrString(f map[string]json.RawMessage, keys ...string) string {
 		return policy.JSToString(probe)
 	}
 	return ""
+}
+
+func CompactJSON(raw []byte) string {
+	var buf bytes.Buffer
+	if json.Compact(&buf, raw) != nil {
+		return string(raw)
+	}
+	return buf.String()
+}
+
+func CallFingerprint(s string) string {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(s))
+	return strconv.FormatUint(uint64(h.Sum32()), 16)
+}
+
+func ArgsFingerprint(args map[string]interface{}) string {
+	if args == nil {
+		args = map[string]interface{}{}
+	}
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return ""
+	}
+	return CallFingerprint(CompactJSON(raw))
 }

@@ -64,7 +64,7 @@ func StreamLine(e StreamRow, selected, date bool, width int) string {
 		stamp = "[" + ymd(e.At) + " " + Hhmmss(e.At) + " "
 	}
 
-	evalText, evalColor := ", ", Theme.Dim
+	evalText, evalColor := "-", Theme.Dim
 	if e.EvalMs != nil {
 		evalText = Num(*e.EvalMs) + "ms"
 		if *e.EvalMs > 500 {

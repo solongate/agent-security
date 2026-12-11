@@ -71,6 +71,7 @@ func TestModeStyle(t *testing.T) {
 		{"on", stOK},
 		{"detect", stWarn},
 		{"idle", stWarn},
+		{"redact", stAccent},
 		{"", stDim},
 		{"unknown", stDim},
 	}

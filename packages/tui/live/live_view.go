@@ -174,7 +174,7 @@ func (p *Live) viewInspect(ctx tui.PanelContext, width int, now int64) []string 
 	}
 	head = append(head, tui.Sg("  ← back", tui.Theme.Dim))
 
-	evalText := ", "
+	evalText := "-"
 	evalColor := lipgloss.TerminalColor(nil)
 	if e.EvalMs != nil {
 		evalText = tui.Num(*e.EvalMs) + "ms"
@@ -184,20 +184,20 @@ func (p *Live) viewInspect(ctx tui.PanelContext, width int, now int64) []string 
 	}
 	perm := e.Permission
 	if perm == "" {
-		perm = ", "
+		perm = "-"
 	}
 	agent := e.Agent
 	if agent == "" {
-		agent = ", "
+		agent = "-"
 	}
 	session := e.Session
 	if session == "" {
-		session = ", "
+		session = "-"
 	}
 	rule := e.Rule
 	ruleColor := lipgloss.TerminalColor(tui.Theme.Dim)
 	if rule == "" {
-		rule = ", "
+		rule = "-"
 	} else if e.Decision != "ALLOW" {
 		ruleColor = tui.Theme.Bad
 	}
@@ -692,7 +692,7 @@ func (p *Live) viewMain(ctx tui.PanelContext, width int, now int64, spin string)
 	}
 	top := joinCounts(topTools, " ")
 	if top == "" {
-		top = ", "
+		top = "-"
 	}
 	return append(lines, tui.RenderRow(width,
 		tui.Seg{Text: " LIVE ", Fg: tui.Theme.White, Bg: lipgloss.Color(tui.HexPanelBG), Bold: true},

@@ -67,8 +67,11 @@ func run(args []string) int {
 		sub = args[0]
 	}
 	switch sub {
+	// arrange is an intentionally hidden internal command that copies the
+	// shipped Go binaries (solongate, solongate-guard) into ~/.solongate/bin
+	// without requiring a human terminal or running another subcommand.
 	case "arrange":
-		install.InstallGoBinaries()
+		installGoBinaries()
 		return 0
 	case "--help", "-h", "help":
 		printHelp()
@@ -166,6 +169,8 @@ type command struct {
 	run     func(args []string) int
 }
 
+// table lists the user-facing subcommands dispatched after the early-exit
+// cases in run() (arrange, help, version).
 func table() []command {
 	return []command{
 		{"tui", "open the terminal UI (policies, audit, settings)",

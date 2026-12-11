@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/solongate/agent-security/packages/core/install"
 )
 
 func captureStdout(t *testing.T, f func()) string {
@@ -297,4 +299,41 @@ func TestSubcommandTablesAreConsistent(t *testing.T) {
 			t.Errorf("%q is a guard runner but has no entry in the command table", sub)
 		}
 	}
+}
+
+// arrange is an intentionally hidden internal command dispatched early in
+// run() before the human-only terminal gate and subcommand table lookup.
+func TestRunArrange(t *testing.T) {
+	t.Run("invokes installGoBinaries and returns 0", func(t *testing.T) {
+		orig := installGoBinaries
+		t.Cleanup(func() { installGoBinaries = orig })
+
+		calls := 0
+		installGoBinaries = func() []string {
+			calls++
+			return nil
+		}
+
+		if code := run([]string{"arrange"}); code != 0 {
+			t.Errorf("run([arrange]) = %d, want 0", code)
+		}
+		if calls != 1 {
+			t.Errorf("installGoBinaries called %d times, want 1", calls)
+		}
+	})
+
+	t.Run("creates bin dir in HOME", func(t *testing.T) {
+		t.Setenv("HOME", t.TempDir())
+
+		if code := run([]string{"arrange"}); code != 0 {
+			t.Fatalf("run([arrange]) = %d, want 0", code)
+		}
+		info, err := os.Stat(install.BinDir())
+		if err != nil {
+			t.Fatalf("BinDir() was not created by run([arrange]): %v", err)
+		}
+		if !info.IsDir() {
+			t.Errorf("BinDir() exists at %q but is not a directory", install.BinDir())
+		}
+	})
 }

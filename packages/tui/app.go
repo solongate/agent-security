@@ -300,7 +300,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if label == m.Label {
 				a.section = i
 				a.focus = focusPanel
-				return a, a.mount()
+				return a, a.remount()
 			}
 		}
 		return a, nil

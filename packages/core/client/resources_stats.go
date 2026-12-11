@@ -6,6 +6,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -16,6 +17,13 @@ type StatsClient struct{ c *Client }
 const (
 	msHour = int64(3_600_000)
 	msDay  = int64(86_400_000)
+)
+
+// The only periods and granularities Timeseries accepts. An empty value means
+// the default, the same as 24h or 1h. A span of 0 means the whole log.
+var (
+	timeseriesSpans   = map[string]int64{"": msDay, "24h": msDay, "7d": 7 * msDay, "30d": 30 * msDay, "all": 0}
+	timeseriesBuckets = map[string]int64{"": msHour, "1h": msHour, "1d": msDay}
 )
 
 func (s StatsClient) Get(ctx context.Context) (Stats, error) {
@@ -56,18 +64,13 @@ func (s StatsClient) Get(ctx context.Context) (Stats, error) {
 }
 
 func (s StatsClient) Timeseries(ctx context.Context, period, granularity string) (Timeseries, error) {
-	bucketMS := msHour
-	if granularity == "1d" {
-		bucketMS = msDay
+	span, ok := timeseriesSpans[period]
+	if !ok {
+		return Timeseries{}, fmt.Errorf("unknown period %q: use 24h, 7d, 30d or all", period)
 	}
-	span := msDay
-	switch period {
-	case "7d":
-		span = 7 * msDay
-	case "30d":
-		span = 30 * msDay
-	case "all":
-		span = 0
+	bucketMS, ok := timeseriesBuckets[granularity]
+	if !ok {
+		return Timeseries{}, fmt.Errorf("unknown granularity %q: use 1h or 1d", granularity)
 	}
 	now := time.Now().UnixMilli()
 	since := int64(0)

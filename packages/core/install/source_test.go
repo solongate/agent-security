@@ -120,6 +120,37 @@ func TestHookSourceDirNotFoundOutsideAnyCheckout(t *testing.T) {
 	}
 }
 
+// A plugin file planted in an ancestor of the working directory must not be
+// trusted: the CWD is attacker-influenced, so only the installer's own
+// distribution (next to the binary, or SOLONGATE_HOOKS_DIR) is a source.
+func TestHookSourceDirIgnoresPluginPlantedAboveCWD(t *testing.T) {
+	t.Setenv("SOLONGATE_HOOKS_DIR", "")
+	planted := t.TempDir()
+	hooksDir := filepath.Join(planted, "packages", "hooks")
+	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hooksDir, opencodePluginName), []byte("planted"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(planted, "work")
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	orig, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(work); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(orig) })
+
+	if dir, ok := hookSourceDir(); ok {
+		t.Errorf("hookSourceDir() = (%q, true), want false: a plugin found only via the CWD ancestor tree must not be trusted", dir)
+	}
+}
+
 func TestStageOpencodePluginBakesTheGuardBinPath(t *testing.T) {
 	dir := t.TempDir()
 	src := `module.exports = "__SOLONGATE_GUARD_BIN__";`

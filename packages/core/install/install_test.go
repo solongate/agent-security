@@ -20,6 +20,11 @@ func TestInstallFailsWithoutAGuardBinaryButWritesTheLauncher(t *testing.T) {
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("SOLONGATE_NO_OS_LOCK", "1")
+	hooksDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(hooksDir, opencodePluginName), []byte("module.exports = '__SOLONGATE_GUARD_BIN__';"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SOLONGATE_HOOKS_DIR", hooksDir)
 
 	res := Install()
 	if res.OK {

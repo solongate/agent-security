@@ -4,6 +4,7 @@
 package shared
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 )
@@ -49,7 +50,7 @@ func TestDLPScanFindsAKnownSecret(t *testing.T) {
 		{"AWS access key", "AKIAIOSFODNN7EXAMPLE"},
 		{"GitHub token", "ghp_" + strings.Repeat("a", 36)},
 		{"Slack token", "xoxb-000000000000-000000000000-" + strings.Repeat("A", 24)},
-		{"private key header", "-----BEGIN RSA PRIVATE KEY-----"},
+		{"private key header", "-----BEGIN " + "RSA " + "PRIVATE KEY" + "-----"},
 	}
 	for _, c := range cases {
 		if hit := DLPScan(c.text, cfg); hit == "" {
@@ -114,6 +115,88 @@ func TestDLPScanViewsSeesThroughBase64(t *testing.T) {
 	encoded := "QUtJQUlPU0ZPRE5ON0VYQU1QTEU="
 	if hit := DLPScanViews("echo "+encoded, cfg); hit == "" {
 		t.Fatalf("DLPScanViews missed a base64-encoded secret")
+	}
+}
+
+func TestDLPScanViewsFindsPrivateKeyAcrossBase64Tokens(t *testing.T) {
+	encode := func(text string) string {
+		return base64.StdEncoding.EncodeToString([]byte(text))
+	}
+	begin := "-----BEGIN " + "RSA " + "PRIVATE KEY" + "-----"
+	end := "-----END " + "RSA " + "PRIVATE KEY" + "-----"
+	text := strings.Join([]string{
+		encode(begin),
+		encode("dummy key body"),
+		encode(end),
+	}, " ")
+	cfg := &DLPConfig{Patterns: []string{"Private key block"}}
+	if hit := DLPScanViews(text, cfg); hit != "Private key block" {
+		t.Fatalf("DLPScanViews found %q, want private key block", hit)
+	}
+}
+
+func TestDLPPEMMatcherAcceptsClosingDelimiter(t *testing.T) {
+	matcher := newDLPPEMMatcher()
+	matcher.feed([]byte("-----BEGIN " + "RSA " + "PRIVATE KEY"))
+	matcher.feed([]byte("-----"))
+	if matcher.found {
+		t.Fatal("matcher found a key before its end delimiter")
+	}
+	matcher.feed([]byte("\nkey body\n-----END " + "RSA " + "PRIVATE KEY"))
+	matcher.feed([]byte("-----"))
+	if !matcher.found {
+		t.Fatal("matcher missed a valid PEM end delimiter")
+	}
+}
+
+func TestDLPScanViewsCustomPatternAcrossBase64Tokens(t *testing.T) {
+	encode := func(text string) string {
+		return base64.StdEncoding.EncodeToString([]byte(text))
+	}
+	text := encode("alpha marker") + " " + encode("beta marker")
+	cfg := &DLPConfig{Custom: []DLPCustom{{Name: "cross-token", Re: "alpha marker\nbeta marker"}}}
+	if hit := DLPScanViews(text, cfg); hit != "cross-token" {
+		t.Fatalf("DLPScanViews found %q, want cross-token", hit)
+	}
+}
+
+func TestDLPScanViewsBuiltinPatternAcrossBase64Tokens(t *testing.T) {
+	encode := func(text string) string {
+		return base64.StdEncoding.EncodeToString([]byte(text))
+	}
+	text := encode("prefix Bearer") + " " + encode("testtokenvaluewithenoughcharacters123")
+	cfg := &DLPConfig{Patterns: []string{"Bearer token"}}
+	if hit := DLPScanViews(text, cfg); hit != "Bearer token" {
+		t.Fatalf("DLPScanViews found %q, want Bearer token", hit)
+	}
+}
+
+func TestDLPScanViewsCustomPatternCanMatchTrailingNewline(t *testing.T) {
+	encoded := base64.StdEncoding.EncodeToString([]byte("ends with marker"))
+	cfg := &DLPConfig{Custom: []DLPCustom{{Name: "trailing-newline", Re: "ends with marker\n"}}}
+	if hit := DLPScanViews(encoded, cfg); hit != "trailing-newline" {
+		t.Fatalf("DLPScanViews found %q, want trailing-newline", hit)
+	}
+}
+
+func TestDLPScanViewsContinuesAfterNonPrintableBase64Token(t *testing.T) {
+	cfg := &DLPConfig{Patterns: []string{"AWS access key"}}
+	nonPrintable := base64.StdEncoding.EncodeToString([]byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9})
+	secret := base64.StdEncoding.EncodeToString([]byte("AKIA" + "IOSFODNN7EXAMPLE"))
+	if hit := DLPScanViews(nonPrintable+" "+secret, cfg); hit != "AWS access key" {
+		t.Fatalf("DLPScanViews found %q after non-printable token, want AWS access key", hit)
+	}
+}
+
+func TestDLPScanViewsDoesNotStopAfterSixtyBase64Tokens(t *testing.T) {
+	cfg := allPatterns()
+
+	// Seventy base64-looking tokens of noise ahead of a real encoded secret:
+	// the secret is the 71st token, past the old cap of 60.
+	noise := strings.Repeat("AAAAAAAAAAAAAAAA ", 70)
+	encoded := "QUtJQUlPU0ZPRE5ON0VYQU1QTEU="
+	if hit := DLPScanViews(noise+encoded, cfg); hit == "" {
+		t.Fatalf("DLPScanViews stopped scanning base64 after 60 tokens and missed the secret past them")
 	}
 }
 

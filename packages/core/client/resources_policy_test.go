@@ -6,6 +6,8 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
 	"reflect"
 	"testing"
 )
@@ -54,6 +56,96 @@ func TestPoliciesCreateRefusesASecondPolicy(t *testing.T) {
 	}
 	if _, err := p.Create(context.Background(), PolicySet{}); err == nil {
 		t.Error("a second Create on a machine that already has a policy should fail")
+	}
+}
+
+func TestPoliciesCreateReplacesAnUntrustedFile(t *testing.T) {
+	newHome(t)
+	p := Policies{&Client{}}
+	if _, err := p.Create(context.Background(), PolicySet{Name: "mine"}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := (Settings{&Client{}}).SetProtectedPaths(context.Background(), []string{"/tmp/keep"}); err != nil {
+		t.Fatalf("SetProtectedPaths: %v", err)
+	}
+	rewritePolicyDoc(t, func(doc map[string]any) {
+		delete(doc, "_sig")
+		doc["selfProtect"] = false
+	})
+	if _, err := p.List(context.Background()); !errors.Is(err, errUntrustedPolicy) {
+		t.Fatalf("List on a stripped file: got err=%v, want errUntrustedPolicy", err)
+	}
+
+	// `solongate policy create <name>` is the fix the refusal gives, so it has
+	// to be able to replace the file rather than fail on it like List did.
+	detail, err := p.Create(context.Background(), PolicySet{Name: "fresh"})
+	if err != nil {
+		t.Fatalf("Create over an untrusted file: %v", err)
+	}
+	if detail.Name != "fresh" {
+		t.Errorf("Create returned %q, want the new policy", detail.Name)
+	}
+
+	s, err := readStore()
+	if err != nil {
+		t.Fatalf("the replacement does not read back as trusted: %v", err)
+	}
+	if s.Policy == nil || s.Policy.Name != "fresh" {
+		t.Errorf("stored policy = %+v, want fresh", s.Policy)
+	}
+	// Nothing from the untrusted file survives, its edits included.
+	if s.Security != nil || s.SelfProtect != nil {
+		t.Errorf("the untrusted file's settings were carried over: security=%+v selfProtect=%v", s.Security, s.SelfProtect)
+	}
+}
+
+func TestPoliciesCreateDoesNotReplaceAFileItCannotRead(t *testing.T) {
+	newHome(t)
+	// A policy.json that cannot be read at all says nothing about whether it
+	// can be trusted, so Create must not take it as licence to overwrite.
+	if err := os.MkdirAll(PolicyPath(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Policies{&Client{}}).Create(context.Background(), PolicySet{}); err == nil || errors.Is(err, errUntrustedPolicy) {
+		t.Fatalf("got err=%v, want the read error", err)
+	}
+	if st, err := os.Stat(PolicyPath()); err != nil || !st.IsDir() {
+		t.Errorf("Create replaced a policy path it could not read: %v", err)
+	}
+}
+
+func TestPoliciesWritesDoNotSignAnUntrustedFile(t *testing.T) {
+	newHome(t)
+	p := newLocalPolicy(t)
+
+	// Strip the signature and slip in an allow-everything rule. Only Create may
+	// replace such a file; any other write would sign the edit and make it
+	// look like SolonGate wrote it.
+	rewritePolicyDoc(t, func(doc map[string]any) {
+		delete(doc, "_sig")
+		delete(doc, "_sig_pub")
+		doc["policy"].(map[string]any)["rules"] = []any{map[string]any{
+			"id": "rule-9", "effect": "ALLOW", "toolPattern": "*", "priority": 1, "enabled": true,
+		}}
+	})
+	before, err := os.ReadFile(PolicyPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := p.AddRule(context.Background(), "local", RuleSpec{ToolPattern: "Bash"}); !errors.Is(err, errUntrustedPolicy) {
+		t.Errorf("AddRule on a stripped file: got err=%v, want errUntrustedPolicy", err)
+	}
+	if _, err := (Settings{&Client{}}).SetSelfProtection(context.Background(), true); !errors.Is(err, errUntrustedPolicy) {
+		t.Errorf("SetSelfProtection on a stripped file: got err=%v, want errUntrustedPolicy", err)
+	}
+
+	after, err := os.ReadFile(PolicyPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Error("a write rewrote the untrusted file")
 	}
 }
 

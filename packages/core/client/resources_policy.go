@@ -64,6 +64,13 @@ func (p Policies) Get(ctx context.Context, id string, version int) (PolicyDetail
 
 func (p Policies) Create(ctx context.Context, policy PolicySet) (PolicyDetail, error) {
 	s, err := readStore()
+	if errors.Is(err, errUntrustedPolicy) {
+		// Making a new policy is the fix every refusal of an untrusted file
+		// points at, so this is the one call that may replace one. Nothing in it
+		// is carried over: its rules and its security settings are exactly what
+		// could not be shown to be SolonGate's.
+		s, err = stored{envelope: true, absent: true}, nil
+	}
 	if err != nil {
 		return PolicyDetail{}, err
 	}

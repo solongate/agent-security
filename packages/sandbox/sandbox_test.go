@@ -93,7 +93,7 @@ func TestDefaultRuntimeReadAndDevicesAreNonEmpty(t *testing.T) {
 	if len(DefaultRuntimeDevices()) == 0 {
 		t.Error("DefaultRuntimeDevices() should list at least the base devices")
 	}
-	if got := DefaultRuntimeWrite("/home/u"); got != nil {
+	if got := DefaultRuntimeWrite(); got != nil {
 		t.Errorf("DefaultRuntimeWrite() = %v, want nil (no default write paths)", got)
 	}
 }

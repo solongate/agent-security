@@ -119,14 +119,13 @@ func check(file string, limits *shared.RateLimit) string {
 		entries = append(entries, e)
 	}
 
-	if reason := rlExceeded(entries, mine, now, limits); reason != "" {
-		return reason
-	}
-
+	// Compact whatever the verdict. Every call appends its record, refused
+	// ones included, so compacting only on calls that get through would let
+	// the log of an agent stuck at its limit grow for as long as it retries.
 	if size > rlMaxFile {
 		compact(file, entries)
 	}
-	return ""
+	return rlExceeded(entries, mine, now, limits)
 }
 
 // rlFormat renders one log record: the millisecond stamp zero-padded to

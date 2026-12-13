@@ -86,6 +86,49 @@ func TestPackageRootStopsAtScopedNodeModulesPackage(t *testing.T) {
 	}
 }
 
+func TestPackageRootClimbsNestedEntryDirsToTheNodeModulesPackage(t *testing.T) {
+	root := t.TempDir()
+	cases := []struct {
+		dir  string
+		want string
+	}{
+		{filepath.Join(root, "node_modules", "@acme", "agent", "dist", "cli"),
+			filepath.Join(root, "node_modules", "@acme", "agent")},
+		{filepath.Join(root, "node_modules", "agent", "lib", "esm"),
+			filepath.Join(root, "node_modules", "agent")},
+		{filepath.Join(root, "node_modules", "agent", "src", "bin", "cli"),
+			filepath.Join(root, "node_modules", "agent")},
+		{filepath.Join(root, "node_modules", "agent"),
+			filepath.Join(root, "node_modules", "agent")},
+		{filepath.Join(root, "node_modules", ".pnpm", "@acme+agent@1.0.0", "node_modules", "@acme", "agent", "dist", "cli"),
+			filepath.Join(root, "node_modules", ".pnpm", "@acme+agent@1.0.0", "node_modules", "@acme", "agent")},
+		{filepath.Join(root, "node_modules", "@acme", "agent", "node_modules", "dep", "bin"),
+			filepath.Join(root, "node_modules", "@acme", "agent", "node_modules", "dep")},
+		{filepath.Join(root, "node_modules", "build", "bin"),
+			filepath.Join(root, "node_modules", "build")},
+		{filepath.Join(root, "node_modules", "@acme", "lib", "bin"),
+			filepath.Join(root, "node_modules", "@acme", "lib")},
+	}
+	for _, tc := range cases {
+		if got := packageRoot(tc.dir); got != tc.want {
+			t.Errorf("packageRoot(%q)=%q, want %q", tc.dir, got, tc.want)
+		}
+	}
+}
+
+func TestPackageRootLeavesANonPackageDirAlone(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{
+		filepath.Join(root, "versions", "1.2.3"),
+		filepath.Join(root, "node_modules"),
+		filepath.Join(root, "node_modules", "@acme"),
+	} {
+		if got := packageRoot(dir); got != dir {
+			t.Errorf("packageRoot(%q)=%q, want it unchanged", dir, got)
+		}
+	}
+}
+
 func TestDefaultRuntimeReadAndDevicesAreNonEmpty(t *testing.T) {
 	if len(DefaultRuntimeRead()) == 0 {
 		t.Error("DefaultRuntimeRead() should list at least the base system paths")

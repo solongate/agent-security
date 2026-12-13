@@ -4,9 +4,12 @@
 package audit
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -436,4 +439,38 @@ func TestAuditUpdateNoteResult(t *testing.T) {
 			t.Errorf("sel = %d, want 0 after toTop", p.sel)
 		}
 	})
+}
+
+// The tool name, the arguments and the deny reason that quotes them back all
+// come from the agent, so none of them may reach the terminal as a live
+// control sequence when the list or an entry is drawn.
+func TestAuditViewsNeutralizeTerminalControlsInLogFields(t *testing.T) {
+	p := newTestAudit(t)
+	const evil = "\x1b[2J\x1b]0;pwned\a\u009b31m\r\b"
+	s := func(v string) *string { return &v }
+	list := client.AuditList{Total: 1, Entries: []client.AuditEntry{{
+		ID: "e1" + evil, ToolName: "Bash" + evil, Decision: "DENY", Permission: "EXECUTE" + evil,
+		TrustLevel: "TRUSTED" + evil, SessionID: s("sess" + evil), AgentName: s("agent" + evil),
+		MatchedRuleID: s("rule" + evil), Reason: s(`Blocked by policy: command "rm` + evil + `"`),
+		DLPMatches:       []string{"aws" + evil},
+		ArgumentsSummary: json.RawMessage("{\"command\":\"cat \u009b2J \x9b2J\"}"),
+		CreatedAt:        "2026-01-01T00:00:00Z",
+	}}}
+	_, _ = p.Update(auditLogsResult{list: list}, tui.PanelContext{})
+
+	for _, view := range []string{"logs", "detail"} {
+		p.view = view
+		out := p.View(tui.PanelContext{Cols: 400, Rows: 60, Focused: true})
+		for _, c := range []string{"\x1b[2J", "\x1b]", "\a", "\u009b", "\r", "\b"} {
+			if strings.Contains(out, c) {
+				t.Errorf("%s view writes the raw control sequence %q to the terminal", view, c)
+			}
+		}
+		if !utf8.ValidString(out) {
+			t.Errorf("%s view writes invalid UTF-8, so a raw 8-bit C1 byte got through", view)
+		}
+		if !strings.Contains(out, "Bash") {
+			t.Errorf("%s view lost the tool name around the escaped controls", view)
+		}
+	}
 }

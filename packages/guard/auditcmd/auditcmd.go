@@ -4,14 +4,11 @@
 package auditcmd
 
 import (
-	"bytes"
 	"encoding/json"
-	"hash/fnv"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -91,7 +88,7 @@ func Run(args []string, redactsOutput func(agentID string) bool) (code int) {
 		default:
 			fp := callFingerprint(compactJSON(toolInputRaw))
 			if flag.FP != "" && fp != "" {
-				guardDenied = flag.FP == fp
+				guardDenied = flag.FP == fp || (toolInputMap != nil && flag.FP == guardcore.ArgsFingerprint(toolInputMap))
 			} else {
 				guardDenied = flag.ID == "" && flag.FP == ""
 			}
@@ -476,15 +473,9 @@ func extractOutputText(toolResponse interface{}, toolOutput string) *string {
 }
 
 func compactJSON(raw []byte) string {
-	var buf bytes.Buffer
-	if json.Compact(&buf, raw) != nil {
-		return string(raw)
-	}
-	return buf.String()
+	return guardcore.CompactJSON(raw)
 }
 
 func callFingerprint(s string) string {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(s))
-	return strconv.FormatUint(uint64(h.Sum32()), 16)
+	return guardcore.CallFingerprint(s)
 }

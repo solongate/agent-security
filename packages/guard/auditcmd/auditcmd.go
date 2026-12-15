@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -255,15 +256,7 @@ func Run(args []string, redactsOutput func(agentID string) bool) (code int) {
 
 	argsSummary := map[string]interface{}{}
 	for k, v := range toolInputMap {
-		if s, ok := v.(string); ok {
-			r := []rune(s)
-			if len(r) > 8000 {
-				s = string(r[:8000]) + "…"
-			}
-			argsSummary[k] = s
-		} else {
-			argsSummary[k] = v
-		}
+		argsSummary[k] = capArgValue(v)
 	}
 
 	if !redactsOutput(agentID) {
@@ -350,6 +343,51 @@ func Run(args []string, redactsOutput func(agentID string) bool) (code int) {
 	guardcore.WriteLocalLog(sec, entry)
 
 	return 0
+}
+
+// argCapRunes is the rune budget shared by all strings inside one tool
+// argument. Capping each string alone would let an array or object of many
+// large strings still write an unbounded entry to the audit log, so the budget
+// is spent across the whole argument, in a fixed key order so the output is
+// deterministic. Once it is spent, remaining strings are reduced to the ellipsis.
+const argCapRunes = 8000
+
+func capArgValue(v interface{}) interface{} {
+	budget := argCapRunes
+	return capNested(v, &budget)
+}
+
+func capNested(v interface{}, budget *int) interface{} {
+	switch t := v.(type) {
+	case string:
+		r := []rune(t)
+		if len(r) <= *budget {
+			*budget -= len(r)
+			return t
+		}
+		keep := *budget
+		*budget = 0
+		return string(r[:keep]) + "…"
+	case []interface{}:
+		out := make([]interface{}, len(t))
+		for i, x := range t {
+			out[i] = capNested(x, budget)
+		}
+		return out
+	case map[string]interface{}:
+		keys := make([]string, 0, len(t))
+		for k := range t {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		out := make(map[string]interface{}, len(t))
+		for _, k := range keys {
+			out[k] = capNested(t[k], budget)
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 func isString(v interface{}) bool {

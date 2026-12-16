@@ -23,7 +23,9 @@ func RawFields(b json.RawMessage) map[string]json.RawMessage {
 	return m
 }
 
-func JsOrRaw(f map[string]json.RawMessage, keys ...string) json.RawMessage {
+// firstTruthy returns the raw and decoded value of the first key whose value
+// is valid JSON and truthy in JavaScript terms.
+func firstTruthy(f map[string]json.RawMessage, keys []string) (json.RawMessage, interface{}, bool) {
 	for _, k := range keys {
 		v, ok := f[k]
 		if !ok || len(v) == 0 {
@@ -34,28 +36,23 @@ func JsOrRaw(f map[string]json.RawMessage, keys ...string) json.RawMessage {
 			continue
 		}
 		if policy.JSTruthy(probe) {
-			return v
+			return v, probe, true
 		}
 	}
-	return nil
+	return nil, nil, false
+}
+
+func JsOrRaw(f map[string]json.RawMessage, keys ...string) json.RawMessage {
+	v, _, _ := firstTruthy(f, keys)
+	return v
 }
 
 func JsOrString(f map[string]json.RawMessage, keys ...string) string {
-	for _, k := range keys {
-		v, ok := f[k]
-		if !ok || len(v) == 0 {
-			continue
-		}
-		var probe interface{}
-		if json.Unmarshal(v, &probe) != nil {
-			continue
-		}
-		if !policy.JSTruthy(probe) {
-			continue
-		}
-		return policy.JSToString(probe)
+	_, probe, ok := firstTruthy(f, keys)
+	if !ok {
+		return ""
 	}
-	return ""
+	return policy.JSToString(probe)
 }
 
 func CompactJSON(raw []byte) string {

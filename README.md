@@ -220,6 +220,9 @@ have made it this far.
     </tr>
     <tr>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/Pybsama"><img src="https://avatars.githubusercontent.com/u/294532706?v=4?s=100" width="100px;" alt="sama Pyb"/><br /><sub><b>sama Pyb</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=Pybsama" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/felipe1fan"><img src="https://avatars.githubusercontent.com/u/160325413?v=4?s=100" width="100px;" alt="Felipe"/><br /><sub><b>Felipe</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=felipe1fan" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/Manoj7ar"><img src="https://avatars.githubusercontent.com/u/86283161?v=4?s=100" width="100px;" alt="Manoj Kumar"/><br /><sub><b>Manoj Kumar</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=Manoj7ar" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/NginxL"><img src="https://avatars.githubusercontent.com/u/8777777?v=4?s=100" width="100px;" alt="NginxL"/><br /><sub><b>NginxL</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=NginxL" title="Code">💻</a></td>
     </tr>
   </tbody>
 </table>

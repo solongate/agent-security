@@ -6,6 +6,8 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
 	"reflect"
 	"testing"
 )
@@ -54,6 +56,96 @@ func TestPoliciesCreateRefusesASecondPolicy(t *testing.T) {
 	}
 	if _, err := p.Create(context.Background(), PolicySet{}); err == nil {
 		t.Error("a second Create on a machine that already has a policy should fail")
+	}
+}
+
+func TestPoliciesCreateReplacesAnUntrustedFile(t *testing.T) {
+	newHome(t)
+	p := Policies{&Client{}}
+	if _, err := p.Create(context.Background(), PolicySet{Name: "mine"}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := (Settings{&Client{}}).SetProtectedPaths(context.Background(), []string{"/tmp/keep"}); err != nil {
+		t.Fatalf("SetProtectedPaths: %v", err)
+	}
+	rewritePolicyDoc(t, func(doc map[string]any) {
+		delete(doc, "_sig")
+		doc["selfProtect"] = false
+	})
+	if _, err := p.List(context.Background()); !errors.Is(err, errUntrustedPolicy) {
+		t.Fatalf("List on a stripped file: got err=%v, want errUntrustedPolicy", err)
+	}
+
+	// `solongate policy create <name>` is the fix the refusal gives, so it has
+	// to be able to replace the file rather than fail on it like List did.
+	detail, err := p.Create(context.Background(), PolicySet{Name: "fresh"})
+	if err != nil {
+		t.Fatalf("Create over an untrusted file: %v", err)
+	}
+	if detail.Name != "fresh" {
+		t.Errorf("Create returned %q, want the new policy", detail.Name)
+	}
+
+	s, err := readStore()
+	if err != nil {
+		t.Fatalf("the replacement does not read back as trusted: %v", err)
+	}
+	if s.Policy == nil || s.Policy.Name != "fresh" {
+		t.Errorf("stored policy = %+v, want fresh", s.Policy)
+	}
+	// Nothing from the untrusted file survives, its edits included.
+	if s.Security != nil || s.SelfProtect != nil {
+		t.Errorf("the untrusted file's settings were carried over: security=%+v selfProtect=%v", s.Security, s.SelfProtect)
+	}
+}
+
+func TestPoliciesCreateDoesNotReplaceAFileItCannotRead(t *testing.T) {
+	newHome(t)
+	// A policy.json that cannot be read at all says nothing about whether it
+	// can be trusted, so Create must not take it as licence to overwrite.
+	if err := os.MkdirAll(PolicyPath(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Policies{&Client{}}).Create(context.Background(), PolicySet{}); err == nil || errors.Is(err, errUntrustedPolicy) {
+		t.Fatalf("got err=%v, want the read error", err)
+	}
+	if st, err := os.Stat(PolicyPath()); err != nil || !st.IsDir() {
+		t.Errorf("Create replaced a policy path it could not read: %v", err)
+	}
+}
+
+func TestPoliciesWritesDoNotSignAnUntrustedFile(t *testing.T) {
+	newHome(t)
+	p := newLocalPolicy(t)
+
+	// Strip the signature and slip in an allow-everything rule. Only Create may
+	// replace such a file; any other write would sign the edit and make it
+	// look like SolonGate wrote it.
+	rewritePolicyDoc(t, func(doc map[string]any) {
+		delete(doc, "_sig")
+		delete(doc, "_sig_pub")
+		doc["policy"].(map[string]any)["rules"] = []any{map[string]any{
+			"id": "rule-9", "effect": "ALLOW", "toolPattern": "*", "priority": 1, "enabled": true,
+		}}
+	})
+	before, err := os.ReadFile(PolicyPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := p.AddRule(context.Background(), "local", RuleSpec{ToolPattern: "Bash"}); !errors.Is(err, errUntrustedPolicy) {
+		t.Errorf("AddRule on a stripped file: got err=%v, want errUntrustedPolicy", err)
+	}
+	if _, err := (Settings{&Client{}}).SetSelfProtection(context.Background(), true); !errors.Is(err, errUntrustedPolicy) {
+		t.Errorf("SetSelfProtection on a stripped file: got err=%v, want errUntrustedPolicy", err)
+	}
+
+	after, err := os.ReadFile(PolicyPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Error("a write rewrote the untrusted file")
 	}
 }
 
@@ -253,6 +345,14 @@ func TestConstraintsOfDiffersWhenConstraintsDiffer(t *testing.T) {
 	}
 }
 
+func TestConstraintsOfDiffersWhenArgumentConstraintsDiffer(t *testing.T) {
+	plain := constraintsOf(PolicyRule{})
+	narrowed := constraintsOf(PolicyRule{ArgumentConstraints: json.RawMessage(`{"url":{"denied":["*.internal"]}}`)})
+	if plain == narrowed {
+		t.Error("a rule narrowed by argument constraints should not serialize like one without them")
+	}
+}
+
 func TestDescribeRule(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -399,6 +499,155 @@ func TestAddRuleDedupesIdenticalRules(t *testing.T) {
 	}
 	if len(s.Policy.Rules.Items) != 1 {
 		t.Errorf("got %d rules stored, want 1 after a dedupe", len(s.Policy.Rules.Items))
+	}
+}
+
+func TestAddRuleDoesNotDedupeAgainstANarrowerOrDisabledRule(t *testing.T) {
+	cases := []struct {
+		name     string
+		existing PolicyRule
+	}{
+		{"narrowed by argument constraints", PolicyRule{
+			ID: "rule-1", Effect: "DENY", ToolPattern: "WebFetch", Priority: 10, Enabled: true,
+			ArgumentConstraints: json.RawMessage(`{"url":{"denied":["*.internal"]}}`),
+		}},
+		{"disabled", PolicyRule{ID: "rule-1", Effect: "DENY", ToolPattern: "WebFetch", Priority: 10, Enabled: false}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			newHome(t)
+			p := newLocalPolicy(t)
+			writePolicyRules(t, c.existing)
+
+			// Blocking every WebFetch call is not already done by a rule that
+			// blocks only some of them, or by one that blocks none.
+			mut, err := p.AddRule(context.Background(), "local", RuleSpec{ToolPattern: "WebFetch"})
+			if err != nil {
+				t.Fatalf("AddRule: %v", err)
+			}
+			if mut.Deduped || mut.Rule.ID == c.existing.ID {
+				t.Fatalf("the new rule was taken for the existing %s one: %+v", c.name, mut)
+			}
+			s, err := readStore()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(s.Policy.Rules.Items) != 2 {
+				t.Errorf("got %d rules stored, want the existing one and the new one", len(s.Policy.Rules.Items))
+			}
+		})
+	}
+}
+
+// writePolicyRules stores rules as the local policy's rule list, through
+// writeStore so the file stays signed.
+func writePolicyRules(t *testing.T, rules ...PolicyRule) {
+	t.Helper()
+	raws := make([]json.RawMessage, 0, len(rules))
+	for _, r := range rules {
+		b, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raws = append(raws, b)
+	}
+	writePolicyEntries(t, raws...)
+}
+
+func writePolicyEntries(t *testing.T, entries ...json.RawMessage) {
+	t.Helper()
+	s, err := readStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Policy.Rules = Rules{Raw: entries}
+	if err := writeStore(s); err != nil {
+		t.Fatalf("writeStore: %v", err)
+	}
+}
+
+// A rule a newer version wrote: priority is not a number this version can
+// read, so it decodes as unreadable.
+const unreadableRule = `{"id":"rule-3","effect":"DENY","toolPattern":"Bash","priority":"first","enabled":true}`
+
+// A rule this version can read, carrying a field it does not know.
+const ruleWithNewerField = `{"id":"rule-1","effect":"DENY","toolPattern":"Write","priority":10,"enabled":true,"minimumTrustLevel":"UNTRUSTED","description":"","schedule":{"days":["sat"]}}`
+
+func sameJSON(t *testing.T, a, b []byte) bool {
+	t.Helper()
+	var x, y any
+	if err := json.Unmarshal(a, &x); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &y); err != nil {
+		t.Fatal(err)
+	}
+	return reflect.DeepEqual(x, y)
+}
+
+func storedRules(t *testing.T) Rules {
+	t.Helper()
+	s, err := readStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.Policy.Rules
+}
+
+func TestAddRuleKeepsRulesThisVersionCannotRead(t *testing.T) {
+	newHome(t)
+	p := newLocalPolicy(t)
+	writePolicyEntries(t, json.RawMessage(ruleWithNewerField), json.RawMessage(unreadableRule))
+
+	mut, err := p.AddRule(context.Background(), "local", RuleSpec{ToolPattern: "Edit"})
+	if err != nil {
+		t.Fatalf("AddRule: %v", err)
+	}
+	// rule-3 is taken by the rule this version cannot read; reusing it would
+	// make revoking the new rule revoke that one too.
+	if mut.Rule.ID != "rule-4" {
+		t.Errorf("new rule id = %q, want rule-4", mut.Rule.ID)
+	}
+
+	rules := storedRules(t)
+	if len(rules.Raw) != 3 || rules.Unreadable != 1 {
+		t.Fatalf("got %d stored rules, %d unreadable; want 3 and 1: %s", len(rules.Raw), rules.Unreadable, rules.Raw)
+	}
+	if !sameJSON(t, rules.Raw[0], []byte(ruleWithNewerField)) {
+		t.Errorf("the readable rule lost a field it was stored with:\ngot  %s\nwant %s", rules.Raw[0], ruleWithNewerField)
+	}
+	if !sameJSON(t, rules.Raw[1], []byte(unreadableRule)) {
+		t.Errorf("the unreadable rule was changed:\ngot  %s\nwant %s", rules.Raw[1], unreadableRule)
+	}
+	if entryID(rules.Raw[2]) != "rule-4" {
+		t.Errorf("the new rule is not last: %s", rules.Raw[2])
+	}
+}
+
+func TestRevokeRuleKeepsRulesThisVersionCannotRead(t *testing.T) {
+	newHome(t)
+	p := newLocalPolicy(t)
+	writePolicyEntries(t, json.RawMessage(ruleWithNewerField), json.RawMessage(unreadableRule),
+		json.RawMessage(`{"id":"rule-5","effect":"DENY","toolPattern":"Edit","priority":11,"enabled":true}`))
+
+	if _, err := p.RevokeRule(context.Background(), "local", "rule-5"); err != nil {
+		t.Fatalf("RevokeRule: %v", err)
+	}
+	rules := storedRules(t)
+	if len(rules.Raw) != 2 || rules.Unreadable != 1 {
+		t.Fatalf("got %d stored rules, %d unreadable; want 2 and 1: %s", len(rules.Raw), rules.Unreadable, rules.Raw)
+	}
+	if !sameJSON(t, rules.Raw[0], []byte(ruleWithNewerField)) || !sameJSON(t, rules.Raw[1], []byte(unreadableRule)) {
+		t.Errorf("revoking rule-5 changed the rules around it: %s", rules.Raw)
+	}
+
+	// The id is enough to revoke a rule this version cannot otherwise read.
+	if _, err := p.RevokeRule(context.Background(), "local", "rule-3"); err != nil {
+		t.Fatalf("RevokeRule(rule-3): %v", err)
+	}
+	rules = storedRules(t)
+	if len(rules.Raw) != 1 || rules.Unreadable != 0 || entryID(rules.Raw[0]) != "rule-1" {
+		t.Errorf("after revoking rule-3, got %s", rules.Raw)
 	}
 }
 

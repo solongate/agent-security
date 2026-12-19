@@ -444,6 +444,32 @@ func ruleMatches(rule PolicyRule, args map[string]interface{}, isExec bool, tool
 	return nil
 }
 
+// allowRuleMatches is the ALLOW counterpart of ruleMatches. The Rego compiler ANDs an ALLOW rule's
+// constraints: a request is allowed only when every constraint kind the rule sets is satisfied. Any
+// single hit is enough for a DENY rule, which is why ruleMatches ORs them and must stay that way.
+func allowRuleMatches(rule PolicyRule, args map[string]interface{}, isExec bool, toolName string) bool {
+	checks := []struct {
+		present bool
+		only    PolicyRule
+	}{
+		{patternsOf(rule.FilenameConstraints) != nil, PolicyRule{ToolPattern: rule.ToolPattern, FilenameConstraints: rule.FilenameConstraints}},
+		{patternsOf(rule.URLConstraints) != nil, PolicyRule{ToolPattern: rule.ToolPattern, URLConstraints: rule.URLConstraints}},
+		{patternsOf(rule.CommandConstraints) != nil, PolicyRule{ToolPattern: rule.ToolPattern, CommandConstraints: rule.CommandConstraints}},
+		{pathPatternsOf(rule.PathConstraints) != nil, PolicyRule{ToolPattern: rule.ToolPattern, PathConstraints: rule.PathConstraints}},
+	}
+	constrained := false
+	for _, c := range checks {
+		if !c.present {
+			continue
+		}
+		constrained = true
+		if ruleMatches(c.only, args, isExec, toolName) == nil {
+			return false
+		}
+	}
+	return constrained
+}
+
 func FallbackEvaluate(rules []PolicyRule, mode string, args map[string]interface{}, toolName string) string {
 	isExec := IsExecTool(toolName)
 
@@ -478,7 +504,7 @@ func FallbackEvaluate(rules []PolicyRule, mode string, args map[string]interface
 		return "Blocked by policy: strict whitelist mode is on and no ALLOW rule applies to " + name
 	}
 	for _, rule := range allowRules {
-		if ruleMatches(rule, args, isExec, toolName) != nil {
+		if allowRuleMatches(rule, args, isExec, toolName) {
 			return ""
 		}
 	}

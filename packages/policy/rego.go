@@ -4,6 +4,7 @@
 package policy
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -98,6 +99,18 @@ func JSToString(v interface{}) string {
 			parts = append(parts, JSToString(item))
 		}
 		return strings.Join(parts, ",")
+	case map[string]interface{}:
+		// Objects come from the policy's own JSON, so render them as JSON
+		// rather than Go's map[k:v] syntax, which policy authors would see.
+		// Encoder with HTML escaping off keeps <, > and & literal rather
+		// than <-style escapes, which a policy author would not write.
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(t); err == nil {
+			return strings.TrimSuffix(buf.String(), "\n")
+		}
+		return fmt.Sprintf("%v", t)
 	default:
 		return fmt.Sprintf("%v", t)
 	}

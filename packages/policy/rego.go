@@ -60,10 +60,6 @@ func normPathPattern(s string) string {
 	return EscapeRegoString("(?i)" + PathPatternRegex(s))
 }
 
-func normPathLiteral(s string) string {
-	return EscapeRegoString(strings.ReplaceAll(s, `\`, "/"))
-}
-
 func JSTruthy(v interface{}) bool {
 	switch t := v.(type) {
 	case nil:
@@ -382,13 +378,27 @@ func generateArgumentConstraintConditions(constraints map[string]interface{}) []
 	return conds
 }
 
+// rootDirectoryRegex matches the root itself or anything beneath it, split at
+// path separators, with no ".." segment. A bare startswith would let
+// "/home/user/project-other" through for root "/home/user/project", and a raw
+// prefix test would let "/home/user/project/../../etc/passwd" through even
+// though it resolves outside the root. The candidate is not cleaned here (that
+// would change every other path rule too), so a dot-dot segment is refused
+// instead of resolved.
+func rootDirectoryRegex(root string) string {
+	root = strings.TrimRight(strings.ReplaceAll(root, `\`, "/"), "/")
+	// One path segment: anything except "/", but not exactly "..".
+	const seg = `(?:[^/.][^/]*|\.(?:[^/.][^/]*)?|\.\.[^/]+)?`
+	return EscapeRegoString("^" + regexp.QuoteMeta(root) + "(?:/" + seg + ")*$")
+}
+
 func generatePathConstraintConditions(c *PathConstraintSet, effect string) []string {
 	var conds []string
 
 	if effect == "DENY" {
 		if c.RootDirectory != "" {
 			conds = append(conds, `some p in input.paths`)
-			conds = append(conds, fmt.Sprintf(`not startswith(p, "%s")`, normPathLiteral(c.RootDirectory)))
+			conds = append(conds, fmt.Sprintf(`not regex.match("%s", p)`, rootDirectoryRegex(c.RootDirectory)))
 		}
 		if len(c.Denied) > 0 {
 			conds = append(conds, `some p in input.paths`)
@@ -399,7 +409,7 @@ func generatePathConstraintConditions(c *PathConstraintSet, effect string) []str
 
 	if c.RootDirectory != "" {
 		conds = append(conds, `count(input.paths) > 0`)
-		conds = append(conds, fmt.Sprintf(`every p in input.paths { startswith(p, "%s") }`, normPathLiteral(c.RootDirectory)))
+		conds = append(conds, fmt.Sprintf(`every p in input.paths { regex.match("%s", p) }`, rootDirectoryRegex(c.RootDirectory)))
 	}
 	for _, pattern := range c.Denied {
 		conds = append(conds, fmt.Sprintf(`every p in input.paths { not regex.match("%s", p) }`, normPathPattern(pattern)))

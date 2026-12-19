@@ -50,6 +50,56 @@ func TestProtectedReason(t *testing.T) {
 	}
 }
 
+func TestUserProtectedCheckBlocksAPathThroughASymlinkIntoAProtectedDirectory(t *testing.T) {
+	base := t.TempDir()
+	protectedDir := filepath.Join(base, "protected")
+	if err := os.Mkdir(protectedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(protectedDir, "secret.env")
+	if err := os.WriteFile(secret, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "innocent")
+	if err := os.Symlink(protectedDir, link); err != nil {
+		t.Skipf("symlinks unavailable here: %v", err)
+	}
+	sec := &shared.Security{ProtectedPaths: []string{protectedDir}}
+
+	via := filepath.Join(link, "secret.env")
+	if got := UserProtectedCheck("Read", map[string]interface{}{"file_path": via}, sec, ""); got == "" {
+		t.Fatal("reading a protected file through a symlink into the protected directory was allowed")
+	}
+}
+
+func TestUserProtectedCheckBlocksWritesThroughSymlinksToMissingFiles(t *testing.T) {
+	base := t.TempDir()
+	protectedDir := filepath.Join(base, "protected")
+	if err := os.Mkdir(protectedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sec := &shared.Security{ProtectedPaths: []string{protectedDir}}
+
+	// A link to a file that does not exist yet is dangling: EvalSymlinks fails on it.
+	dangling := filepath.Join(base, "innocent")
+	if err := os.Symlink(filepath.Join(protectedDir, "new.env"), dangling); err != nil {
+		t.Skipf("symlinks unavailable here: %v", err)
+	}
+	if got := UserProtectedCheck("Write", map[string]interface{}{"file_path": dangling}, sec, ""); got == "" {
+		t.Fatal("writing through a dangling symlink into the protected directory was allowed")
+	}
+
+	// A link to an existing directory, written to a file that does not exist yet.
+	dirLink := filepath.Join(base, "innocentdir")
+	if err := os.Symlink(protectedDir, dirLink); err != nil {
+		t.Fatal(err)
+	}
+	via := filepath.Join(dirLink, "new.env")
+	if got := UserProtectedCheck("Write", map[string]interface{}{"file_path": via}, sec, ""); got == "" {
+		t.Fatal("creating a file through a symlink into the protected directory was allowed")
+	}
+}
+
 func TestUserProtectedCheckWithNoProtectedPaths(t *testing.T) {
 	args := map[string]interface{}{"file_path": "/anything"}
 	if got := UserProtectedCheck("Read", args, nil, ""); got != "" {

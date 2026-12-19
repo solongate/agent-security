@@ -277,6 +277,41 @@ func TestReadEvalRing(t *testing.T) {
 	}
 }
 
+func TestReadEvalRingReadsOnlyTheTail(t *testing.T) {
+	now := float64(time.Now().UnixMilli())
+	old := `{"ms":1,"ts":` + f64(now-60000) + `,"session":"s1"}` + "\n"
+	recent := `{"ms":40,"ts":` + f64(now-500) + `,"session":"s1"}` + "\n"
+	history := strings.Repeat(old, 2*evalRingTail/len(old))
+
+	write := func(t *testing.T, content string) string {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, ".eval-ring.jsonl"), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	t.Run("recent records after a history longer than the tail", func(t *testing.T) {
+		dir := write(t, history+recent+recent)
+		if got := readEvalRing(dir, "s1"); got == nil || *got != 40 {
+			t.Errorf("readEvalRing() = %v, want 40", got)
+		}
+	})
+
+	t.Run("a record that starts exactly where the tail opens is kept", func(t *testing.T) {
+		tail := recent
+		for len(tail)+len(old) <= evalRingTail {
+			tail += old
+		}
+		tail += strings.Repeat("\n", evalRingTail-len(tail))
+		dir := write(t, history+tail)
+		if got := readEvalRing(dir, "s1"); got == nil || *got != 40 {
+			t.Errorf("readEvalRing() = %v, want 40", got)
+		}
+	})
+}
+
 func f64(v float64) string {
 	b, _ := json.Marshal(v)
 	return string(b)

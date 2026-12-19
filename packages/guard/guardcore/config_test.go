@@ -328,6 +328,35 @@ func TestLoadLocalPolicyFileOwnUnsignedAfterTheMachineHasASigningKeyIsRejected(t
 	}
 }
 
+func TestLoadLocalPolicyFileOwnSignedWithNoSigningKeyIsRejected(t *testing.T) {
+	sgHome(t)
+	cwd := t.TempDir()
+
+	// Signed, by a key this machine does not have, on a machine with no key at
+	// all: a policy copied from elsewhere, or one whose crypto directory was
+	// deleted. Checking it with no key used to panic inside ed25519.Verify
+	// before the loader could say why it refused the file.
+	other, err := pcrypto.GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := pcrypto.SignDocument(other, map[string]interface{}{
+		"policy": map[string]interface{}{"id": "home-pol", "name": "Home", "mode": "advisory"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeOwnPolicy(t, marshal(t, signed))
+
+	env, err := LoadLocalPolicyFile(cwd)
+	if !errors.Is(err, ErrPolicyTampered) {
+		t.Fatalf("got err=%v, want ErrPolicyTampered for a signature this machine cannot check", err)
+	}
+	if env != nil {
+		t.Errorf("expected no cache for a signature this machine cannot check, got %+v", env)
+	}
+}
+
 func TestLoadLocalPolicyFileDoesNotCreateASigningKey(t *testing.T) {
 	sgHome(t)
 	cwd := t.TempDir()

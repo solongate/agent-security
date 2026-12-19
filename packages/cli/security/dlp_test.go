@@ -398,6 +398,32 @@ func TestRunDLPAddCustom(t *testing.T) {
 		}
 	})
 
+	t.Run("blank re is a usage error, not saved", func(t *testing.T) {
+		code, err, out := run("add-custom", "--name", "blank", "--re", "   ")
+		if code != 1 || err != nil {
+			t.Errorf("RunDLP(add-custom, blank re) = (%d, %v), want (1, nil)", code, err)
+		}
+		if !strings.Contains(out, "invalid pattern") {
+			t.Errorf("add-custom output=%q, want it to name the invalid pattern", out)
+		}
+		layers, err := c.Settings.GetSecurityLayers(ctx)
+		if err != nil {
+			t.Fatalf("GetSecurityLayers: %v", err)
+		}
+		for _, cp := range layers.Layers.DLP.Custom {
+			if cp.Name == "blank" {
+				t.Errorf("DLP.Custom has %+v, want the rejected blank pattern not saved", cp)
+			}
+		}
+	})
+
+	t.Run("unbalanced parens are saved literally, since the matcher escapes them", func(t *testing.T) {
+		code, err, out := run("add-custom", "--name", "paren", "--re", "(foo")
+		if code != 0 || err != nil {
+			t.Fatalf("RunDLP(add-custom, \"(foo\") = (%d, %v), want (0, nil): %s", code, err, out)
+		}
+	})
+
 	t.Run("adding then re-adding the same name replaces, not duplicates", func(t *testing.T) {
 		code, err, out := run("add-custom", "--name", "ticket-id", "--re", `TCK-\d+`)
 		if code != 0 || err != nil {

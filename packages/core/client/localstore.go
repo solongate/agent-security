@@ -4,6 +4,7 @@
 package client
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -85,6 +86,55 @@ type stored struct {
 	absent   bool
 }
 
+// errUntrustedPolicy is in every error readStore returns for a policy.json it
+// cannot show to be the file SolonGate wrote. Create matches it, so the fix the
+// message gives (and the guard gives for the same file) actually works instead
+// of failing on the very file it is meant to replace.
+var errUntrustedPolicy = errors.New("refusing to trust a policy file that may have been modified outside SolonGate. " +
+	"Fix: run `solongate policy create <name>` to make a new signed policy, do not hand edit or restore it from a backup")
+
+func untrustedPolicy(why string) error {
+	return fmt.Errorf("%s %s: %w", PolicyPath(), why, errUntrustedPolicy)
+}
+
+// verifyPolicyFile holds the client to the rule the guard applies to the same
+// file (verifyHomePolicy in guard/guardcore): the only policy.json it trusts is
+// one signed with this machine's key, or an unsigned one on a machine with no
+// signing key yet, which can only predate signing. Anything else was written by
+// something other than SolonGate. Reading it anyway would show the user a policy
+// the guard refuses to enforce, and the next write would sign it, so a stripped
+// or forged signature would be made genuine by the first `solongate policy allow`.
+func verifyPolicyFile(b []byte) error {
+	dir := cryptoDir()
+	keyed := pcrypto.HasKeyPair(dir)
+	// With no key pair, none is created here. A read that keyed the machine
+	// would turn the unsigned file it just accepted into one the guard refuses,
+	// until something rewrote it; the first writeStore creates the key instead.
+	var trusted ed25519.PublicKey
+	if keyed {
+		kp, err := pcrypto.LoadOrCreateKeyPair(dir)
+		if err != nil {
+			return fmt.Errorf("cannot load the machine signing key: %w", err)
+		}
+		trusted = kp.Public
+	}
+
+	_, signed, valid, err := pcrypto.VerifyDocument(b, trusted)
+	switch {
+	case signed && !keyed:
+		return untrustedPolicy("failed signature verification (it carries a signature, but this machine has no signing key to check it with)")
+	case errors.Is(err, pcrypto.ErrMalformedSignature):
+		return untrustedPolicy("failed signature verification (its signature cannot be decoded)")
+	case err != nil:
+		return untrustedPolicy("is not valid JSON (" + err.Error() + ")")
+	case !signed && keyed:
+		return untrustedPolicy("failed signature verification (it carries no signature, and this machine already has a signing key)")
+	case signed && !valid:
+		return untrustedPolicy("failed signature verification (its signature does not match this machine's signing key)")
+	}
+	return nil
+}
+
 func readStore() (stored, error) {
 	b, err := os.ReadFile(PolicyPath())
 	if errors.Is(err, os.ErrNotExist) {
@@ -94,18 +144,8 @@ func readStore() (stored, error) {
 		return stored{}, fmt.Errorf("cannot read %s: %w", PolicyPath(), err)
 	}
 
-	kp, err := pcrypto.LoadOrCreateKeyPair(cryptoDir())
-	if err != nil {
-		return stored{}, fmt.Errorf("cannot load the machine signing key: %w", err)
-	}
-	_, signed, valid, err := pcrypto.VerifyDocument(b, kp.Public)
-	if err != nil {
-		return stored{}, fmt.Errorf("%s is not valid JSON: %w", PolicyPath(), err)
-	}
-	if signed && !valid {
-		return stored{}, fmt.Errorf("%s failed signature verification: refusing to trust a policy file "+
-			"that may have been modified outside SolonGate. "+
-			"Fix: run `solongate policy create <name>` to make a new signed policy, do not hand edit or restore it from a backup", PolicyPath())
+	if err := verifyPolicyFile(b); err != nil {
+		return stored{}, err
 	}
 
 	var probe struct {

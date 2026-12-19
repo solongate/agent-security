@@ -16,6 +16,27 @@ cd agent-security
 solongate
 ```
 
+### Working on the OpenCode plugin
+
+`packages/hooks/opencode-plugin.mjs` needs Node 20 or later and nothing else:
+there is no `package.json` and no dependencies to install. Its test suite is
+the `node:test` file next to it and can be run on its own:
+
+```bash
+node --test packages/hooks/opencode-plugin.test.mjs
+```
+
+The tests run on POSIX hosts (Linux, macOS); on Windows they are skipped
+because the fake guard they spawn is a POSIX shell script.
+
+To exercise the plugin by hand against a real guard binary, install first
+(`./scripts/install.sh` puts `solongate-guard` at
+`~/.solongate/bin/solongate-guard`, which is where the plugin looks when no
+baked path is present), then load `packages/hooks/opencode-plugin.mjs` as an
+OpenCode plugin and try a tool call. The plugin only talks to the guard's
+`opencode`, `audit` and `tokens` subcommands, so changes to it should be
+checked with both the node test suite and a real OpenCode session.
+
 ### What lives where
 
 | Package | What it is |

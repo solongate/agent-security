@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/solongate/agent-security/packages/shared"
 )
@@ -495,6 +496,56 @@ func TestShieldProxyHandlerSkipsRedactionForNonJSONBodies(t *testing.T) {
 
 	if !strings.Contains(string(gotBody), secret) {
 		t.Errorf("a non-JSON body should pass through untouched, got %q", gotBody)
+	}
+}
+
+func TestShieldProxyHandlerStreamsEventsAsTheyArrive(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "event: one\n\n")
+		w.(http.Flusher).Flush()
+		<-release
+		_, _ = io.WriteString(w, "event: two\n\n")
+	}))
+	defer upstream.Close()
+
+	upstreamURL, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httptest.NewServer(shieldProxyHandler(upstreamURL))
+	defer proxy.Close()
+	// Let the upstream finish before either server closes, or Close waits on
+	// the in-flight request forever.
+	defer close(release)
+
+	got := make(chan string, 1)
+	go func() {
+		res, err := http.Get(proxy.URL + "/v1/messages")
+		if err != nil {
+			got <- "request failed: " + err.Error()
+			return
+		}
+		defer res.Body.Close()
+		buf := make([]byte, len("event: one\n\n"))
+		_, err = io.ReadFull(res.Body, buf)
+		if err != nil {
+			got <- "read failed: " + err.Error()
+			return
+		}
+		got <- string(buf)
+	}()
+
+	select {
+	case s := <-got:
+		if s != "event: one\n\n" {
+			t.Fatalf("first event = %q, want %q", s, "event: one\n\n")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first event never reached the client while the upstream was still streaming")
 	}
 }
 

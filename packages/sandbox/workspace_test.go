@@ -95,3 +95,64 @@ func TestWorkspaceRootRejectsRelativePath(t *testing.T) {
 		t.Fatalf("unexpected error for relative workspace: %v", err)
 	}
 }
+
+// fakeHome points the home directory at <tmp>/home/alice for the rest of the test
+// and returns <tmp>, so parents of the home directory can be checked without
+// touching the real one. USERPROFILE is set too, which is what os.UserHomeDir
+// reads on Windows.
+func fakeHome(t *testing.T) string {
+	t.Helper()
+	base := t.TempDir()
+	home := filepath.Join(base, "home", "alice")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	return base
+}
+
+func TestWorkspaceRootRejectsParentOfHomeDirectory(t *testing.T) {
+	base := fakeHome(t)
+	for _, ws := range []string{filepath.Join(base, "home"), base} {
+		err := checkWorkspaceRoot(ws)
+		if err == nil {
+			t.Fatalf("workspace %q contains the home directory and was accepted", ws)
+		}
+		if !strings.Contains(err.Error(), "contains the home directory") {
+			t.Fatalf("unexpected error for workspace %q: %v", ws, err)
+		}
+	}
+}
+
+func TestWorkspaceRootRejectsSymlinkToParentOfHomeDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating a symlink needs a privilege the Windows CI runner does not have")
+	}
+	base := fakeHome(t)
+	link := filepath.Join(t.TempDir(), "homes-alias")
+	if err := os.Symlink(filepath.Join(base, "home"), link); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+	err := checkWorkspaceRoot(link)
+	if err == nil {
+		t.Fatalf("symlink %q -> parent of the home directory was accepted as a workspace root", link)
+	}
+	if !strings.Contains(err.Error(), "contains the home directory") {
+		t.Fatalf("unexpected error for symlinked parent of home: %v", err)
+	}
+}
+
+func TestWorkspaceRootAcceptsSiblingAndChildOfHomeDirectory(t *testing.T) {
+	base := fakeHome(t)
+	sibling := filepath.Join(base, "home", "alice-projects")
+	child := filepath.Join(base, "home", "alice", "project")
+	for _, dir := range []string{sibling, child} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkWorkspaceRoot(dir); err != nil {
+			t.Fatalf("workspace %q does not contain the home directory but was rejected: %v", dir, err)
+		}
+	}
+}

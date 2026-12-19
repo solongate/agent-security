@@ -31,8 +31,12 @@ func main() {
 		os.Exit(1)
 	}
 	priv, err := base64.StdEncoding.DecodeString(keyB64)
-	if err != nil || len(priv) != ed25519.PrivateKeySize {
-		fmt.Fprintln(os.Stderr, "sign-release: RELEASE_SIGNING_KEY is not a valid base64 Ed25519 private key")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "sign-release: RELEASE_SIGNING_KEY is not valid base64: %v\n", err)
+		os.Exit(1)
+	}
+	if len(priv) != ed25519.PrivateKeySize {
+		fmt.Fprintf(os.Stderr, "sign-release: RELEASE_SIGNING_KEY decoded to %d bytes, want %d\n", len(priv), ed25519.PrivateKeySize)
 		os.Exit(1)
 	}
 

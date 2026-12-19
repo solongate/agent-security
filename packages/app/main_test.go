@@ -301,6 +301,35 @@ func TestSubcommandTablesAreConsistent(t *testing.T) {
 	}
 }
 
+// hasFlag matches an exact flag or a flag=value prefix, so a flag that is only
+// a prefix of another flag name must not relax assertHumanTerminal's stdout gate.
+func TestHasFlag(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		flag string
+		want bool
+	}{
+		{name: "exact match", args: []string{"--json"}, flag: "--json", want: true},
+		{name: "exact match after subcommand", args: []string{"status", "--verbose", "--json"}, flag: "--json", want: true},
+		{name: "flag=true match", args: []string{"--json=true"}, flag: "--json", want: true},
+		{name: "flag=false match", args: []string{"--json=false"}, flag: "--json", want: true},
+		{name: "flag=empty value match", args: []string{"--json="}, flag: "--json", want: true},
+		{name: "flag=value after args", args: []string{"status", "--json=true", "--quiet"}, flag: "--json", want: true},
+		{name: "prefix of another flag", args: []string{"--json-pretty"}, flag: "--json", want: false},
+		{name: "prefix of another flag with value", args: []string{"--json-pretty=true"}, flag: "--json", want: false},
+		{name: "no match", args: []string{"status", "--verbose"}, flag: "--json", want: false},
+		{name: "empty args", args: []string{}, flag: "--json", want: false},
+		{name: "nil args", args: nil, flag: "--json", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := hasFlag(tc.args, tc.flag); got != tc.want {
+				t.Errorf("hasFlag(%q, %q) = %v, want %v", tc.args, tc.flag, got, tc.want)
+			}
+		})
+	}
+}
+
 // arrange is an intentionally hidden internal command dispatched early in
 // run() before the human-only terminal gate and subcommand table lookup.
 func TestRunArrange(t *testing.T) {

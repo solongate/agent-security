@@ -6,6 +6,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"testing"
 )
 
@@ -490,5 +491,68 @@ func TestPoliciesSetActive(t *testing.T) {
 	}
 	if err := p.SetActive(context.Background(), "someone-else"); err == nil {
 		t.Error("SetActive with a mismatched id should be rejected")
+	}
+}
+
+func TestPoliciesActiveDLPLayerMutualExclusivity(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		mode        LayerMode
+		wantBlock   bool
+		wantRedact  bool
+		wantObserve bool
+	}{
+		{name: "block", mode: LayerBlock, wantBlock: true},
+		{name: "redact", mode: LayerRedact, wantRedact: true},
+		{name: "detect", mode: LayerDetect, wantObserve: true},
+		{name: "off", mode: LayerOff},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			newHome(t)
+			p := newLocalPolicy(t)
+
+			sec := SecurityLayers{}
+			sec.DLP.Mode = tc.mode
+			sec.DLP.Patterns = []string{"JWT"}
+			sec.DLP.Custom = []CustomPattern{{Name: "ticket", Re: `TICKET-\d+`}}
+
+			st, err := readStore()
+			if err != nil {
+				t.Fatal(err)
+			}
+			st.Security = fromLayers(sec, st.Security)
+			if err := writeStore(st); err != nil {
+				t.Fatal(err)
+			}
+
+			active, err := p.Active(context.Background(), "")
+			if err != nil {
+				t.Fatalf("Active: %v", err)
+			}
+
+			got := []struct {
+				field string
+				val   *DLPSettings
+				want  bool
+			}{
+				{"DLPBlock", active.Security.DLPBlock, tc.wantBlock},
+				{"DLPRedact", active.Security.DLPRedact, tc.wantRedact},
+				{"DLPObserve", active.Security.DLPObserve, tc.wantObserve},
+			}
+			for _, check := range got {
+				if (check.val != nil) != check.want {
+					t.Errorf("%s != nil is %v, want %v (value=%+v)", check.field, check.val != nil, check.want, check.val)
+					continue
+				}
+				if check.val != nil {
+					if !reflect.DeepEqual(check.val.Patterns, []string{"JWT"}) {
+						t.Errorf("%s.Patterns = %v, want [JWT]", check.field, check.val.Patterns)
+					}
+					if len(check.val.Custom) != 1 {
+						t.Errorf("len(%s.Custom) = %d, want 1", check.field, len(check.val.Custom))
+					}
+				}
+			}
+		})
 	}
 }

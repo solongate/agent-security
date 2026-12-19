@@ -21,6 +21,27 @@ func rlHome(t *testing.T) *client.Client {
 	return client.New()
 }
 
+func TestWhenLabel(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	valid := "2026-01-02T03:04:05Z"
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"empty", "", "-"},
+		{"invalid", "not a time", "-"},
+		{"RFC3339", valid, parseWhen(valid).Local().Format("Jan 2 15:04")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := whenLabel(tc.in); got != tc.want {
+				t.Errorf("whenLabel(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestRateLimitSetBoundAndWantsLeft(t *testing.T) {
 	p := NewRateLimit(tui.Deps{})
 	sec := client.SecurityLayers{}

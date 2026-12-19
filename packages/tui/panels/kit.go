@@ -77,6 +77,8 @@ func modeStyle(m string) lipgloss.Style {
 	switch m {
 	case "block", "active", "on":
 		return stOK
+	case "redact":
+		return stAccent
 	case "detect", "idle":
 		return stWarn
 	}

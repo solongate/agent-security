@@ -462,7 +462,7 @@ func (p *Policies) viewRuleBody() string {
 			items := matchItems(rule)
 			preview := strings.Join(items, ", ")
 			if preview == "" {
-				l.put(", ", stDim)
+				l.put("-", stDim)
 				l.put("   (enter: add values)", stDim)
 			} else {
 				l.put(preview, stPlain)
@@ -481,7 +481,7 @@ func (p *Policies) viewRuleBody() string {
 			}
 			switch {
 			case val == "":
-				l.put(", ", stDim)
+				l.put("-", stDim)
 			case f.kind == "effect" && val == "ALLOW":
 				l.put(val, stOK)
 			case f.kind == "effect":

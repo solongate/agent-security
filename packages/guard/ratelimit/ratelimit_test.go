@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/solongate/agent-security/packages/shared"
 )
@@ -152,6 +153,42 @@ func TestRateLimitPerAgentCountersDoNotShare(t *testing.T) {
 	}
 	if r := Check("agent-a", limits); r == "" {
 		t.Error("agent-a's third call was allowed under a limit of 2")
+	}
+}
+
+func TestRateLimitCheckCompactsTheLogWhenItRefuses(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "log")
+	now := time.Now().UnixMilli()
+
+	// Past the compaction threshold, and every record from the last minute:
+	// an agent that has kept retrying at its limit, so this call is refused
+	// too. Refused calls append their record like any other, so they have to
+	// compact the log as well, or it grows for as long as the agent retries.
+	records := strings.Repeat(rlFormat(now-1000, "aaaaaaaaaa"), rlMaxFile/rlRecord+1)
+	if err := os.WriteFile(file, []byte(records), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if reason := check(file, &shared.RateLimit{Mode: "block", PerMinute: 2}); reason == "" {
+		t.Fatal("a call over its limit was allowed")
+	}
+	st, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Compaction keeps the records it read, which is at most rlMaxRead and the
+	// record it starts in.
+	if st.Size() > rlMaxRead+rlRecord {
+		t.Errorf("the log is %d bytes after a refused call, want it compacted to at most %d", st.Size(), rlMaxRead+rlRecord)
+	}
+	if st.Size()%int64(rlRecord) != 0 {
+		t.Errorf("the compacted log is %d bytes, not a multiple of the %d-byte record", st.Size(), rlRecord)
+	}
+
+	// The compacted log still holds the retries, so the next call is refused
+	// as well.
+	if reason := check(file, &shared.RateLimit{Mode: "block", PerMinute: 2}); reason == "" {
+		t.Error("compacting the log let the next call over the limit through")
 	}
 }
 

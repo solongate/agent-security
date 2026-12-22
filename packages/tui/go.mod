@@ -4,9 +4,9 @@ go 1.26.11
 
 require (
 	github.com/atotto/clipboard v0.1.4
-	github.com/charmbracelet/bubbles v1.0.0
-	github.com/charmbracelet/bubbletea v1.3.10
-	github.com/charmbracelet/lipgloss v1.1.0
+	github.com/charmbracelet/bubbles v1.0.1
+	github.com/charmbracelet/bubbletea v1.3.11
+	github.com/charmbracelet/lipgloss v1.1.1
 	github.com/muesli/termenv v0.16.0
 	github.com/solongate/agent-security/packages/core v0.0.0
 	github.com/solongate/agent-security/packages/shared v0.0.0

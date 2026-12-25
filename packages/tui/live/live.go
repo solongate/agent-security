@@ -103,6 +103,7 @@ type Live struct {
 	notified    map[string]bool
 	openedAt    int64
 	lastLocalTS int64
+	lastLocalN  int // events already shown at lastLocalTS
 	localSeq    int
 	pausedUntil int64
 	netFails    int

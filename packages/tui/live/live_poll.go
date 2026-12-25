@@ -196,9 +196,19 @@ func (p *Live) cadence(kind int, every time.Duration, poll func() tea.Cmd) tea.C
 
 func (p *Live) ingestLocal(lines []tui.LocalLogLine) {
 	var fresh []streamItem
+	atLast := 0
 	for _, j := range lines {
-		if j.At <= p.lastLocalTS {
+		if j.At < p.lastLocalTS {
 			continue
+		}
+		// Parallel tool calls log in the same millisecond, and a poll can land
+		// between two of them. The guard only appends, so the ones already
+		// shown come first.
+		if j.At == p.lastLocalTS {
+			atLast++
+			if atLast <= p.lastLocalN {
+				continue
+			}
 		}
 		detail := ""
 		if len(j.Arguments) > 0 && string(j.Arguments) != "null" {
@@ -243,7 +253,15 @@ func (p *Live) ingestLocal(lines []tui.LocalLogLine) {
 	}
 
 	backfill := p.lastLocalTS == 0
-	p.lastLocalTS = fresh[len(fresh)-1].At
+	last := fresh[len(fresh)-1].At
+	if last != p.lastLocalTS {
+		p.lastLocalTS, p.lastLocalN = last, 0
+	}
+	for _, f := range fresh {
+		if f.At == last {
+			p.lastLocalN++
+		}
+	}
 	p.local = append(p.local, fresh...)
 	if len(p.local) > 400 {
 		p.local = p.local[len(p.local)-400:]

@@ -24,7 +24,7 @@ func TestBoxLaunchUnsupportedOffLinux(t *testing.T) {
 }
 
 func TestBoxAgentUnsupportedOffLinux(t *testing.T) {
-	if _, _, err := BoxAgent("ls", nil); err == nil {
+	if _, _, _, err := BoxAgent("/ws", "ls", nil); err == nil {
 		t.Error("expected BoxAgent to refuse off Linux")
 	}
 }

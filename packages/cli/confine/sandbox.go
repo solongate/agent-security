@@ -101,7 +101,7 @@ func SandboxAgent(argv []string) int {
 		return 1
 	}
 
-	tree, inside, err := sandbox.BoxAgent(rest[0], rest[1:])
+	tree, node, inside, err := sandbox.BoxAgent(ws, rest[0], rest[1:])
 	if err != nil {
 		cliutil.Errln("")
 		cliutil.Errln("  " + cliutil.Red("Could not resolve the agent: ") + err.Error())
@@ -123,6 +123,7 @@ func SandboxAgent(argv []string) int {
 		Workspace: ws,
 		Runtime:   sandbox.DefaultBoxRuntime(),
 		AgentTree: tree,
+		Node:      node,
 		AgentExec: inside,
 		Network:   box.Network,
 	}
@@ -255,6 +256,7 @@ func explainBox(argv []string) int {
 	cliutil.Errln("")
 	cliutil.Errln("  " + cliutil.Dim("  "+cliutil.PadRight("/workspace", 22)+"  the box's directory, read-write"))
 	cliutil.Errln("  " + cliutil.Dim("  "+cliutil.PadRight("/opt/agent", 22)+"  the agent's own program, read-only"))
+	cliutil.Errln("  " + cliutil.Dim("  "+cliutil.PadRight("/opt/node", 22)+"  the node binary, read-only, if it is not in the paths below"))
 	for _, d := range sandbox.DefaultBoxRuntime() {
 		if _, err := os.Stat(d); err != nil {
 			continue

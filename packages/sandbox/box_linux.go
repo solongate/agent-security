@@ -14,6 +14,10 @@ import (
 	"syscall"
 )
 
+// boxNode is where a node binary from outside the runtime paths is mounted. Its
+// own path is usually under $HOME, which must not exist inside the box.
+const boxNode = "/opt/node/bin/node"
+
 func DefaultBoxRuntime() []string {
 	return []string{
 
@@ -117,6 +121,12 @@ func BoxLaunch(p BoxPlan, env []string) (Report, error) {
 		args = append(args, "--ro-bind", p.AgentTree, "/opt/agent")
 	}
 
+	if p.Node != "" {
+		args = append(args, "--ro-bind", p.Node, boxNode,
+			"--setenv", "PATH", filepath.Dir(boxNode)+":"+os.Getenv("PATH"))
+		bound = append(bound, boxNode)
+	}
+
 	args = append(args,
 
 		"--proc", "/proc",
@@ -160,10 +170,10 @@ func BoxLaunch(p BoxPlan, env []string) (Report, error) {
 	return rep, nil
 }
 
-func BoxAgent(name string, argv []string) (tree string, exec_ []string, err error) {
+func BoxAgent(ws, name string, argv []string) (tree, node string, exec_ []string, err error) {
 	resolved, err := exec.LookPath(name)
 	if err != nil {
-		return "", nil, errors.New(name + " is not on PATH")
+		return "", "", nil, errors.New(name + " is not on PATH")
 	}
 	real, err := filepath.EvalSymlinks(resolved)
 	if err != nil {
@@ -173,19 +183,66 @@ func BoxAgent(name string, argv []string) (tree string, exec_ []string, err erro
 
 	rel, err := filepath.Rel(tree, real)
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
 	inside := filepath.Join("/opt/agent", rel)
 
 	switch filepath.Ext(real) {
 	case ".js", ".mjs", ".cjs":
-		node, nerr := exec.LookPath("node")
+		interp, nerr := nodeBinary(ws)
 		if nerr != nil {
-			return "", nil, errors.New("the agent is a Node program and node is not on PATH")
+			return "", "", nil, nerr
 		}
-		exec_ = append([]string{node, inside}, argv...)
+		if !inBoxRuntime(interp) {
+			node, interp = interp, boxNode
+		}
+		exec_ = append([]string{interp, inside}, argv...)
 	default:
 		exec_ = append([]string{inside}, argv...)
 	}
-	return tree, exec_, nil
+	return tree, node, exec_, nil
+}
+
+// nodeBinary asks node for its own path instead of following symlinks: volta,
+// asdf and mise put a shim on PATH, and only the shim knows the install behind it.
+// This runs outside the box, so nothing the agent can write in its workspace may
+// decide what runs: neither a node found there nor a version file, hence the "/".
+func nodeBinary(ws string) (string, error) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		return "", errors.New("the agent is a Node program and node is not on PATH")
+	}
+	root, err := filepath.EvalSymlinks(ws)
+	if err != nil {
+		return "", err
+	}
+	for _, p := range []string{filepath.Dir(node), node} {
+		p, err := filepath.EvalSymlinks(p)
+		if err != nil || p == root || strings.HasPrefix(p, root+"/") {
+			return "", errors.New("refusing to run " + node + ": the agent can write to it from the workspace")
+		}
+	}
+
+	cmd := exec.Command(node, "-p", "process.execPath")
+	cmd.Dir = "/"
+	cmd.Env = append(cmd.Environ(), "NODE_OPTIONS=")
+	cmd.Stderr = os.Stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", errors.New("could not find the node binary behind " + node + ": " + err.Error())
+	}
+	real := strings.TrimSpace(string(out))
+	if !filepath.IsAbs(real) {
+		return "", errors.New("could not find the node binary behind " + node)
+	}
+	return real, nil
+}
+
+func inBoxRuntime(path string) bool {
+	for _, d := range DefaultBoxRuntime() {
+		if strings.HasPrefix(path, d+"/") {
+			return true
+		}
+	}
+	return false
 }

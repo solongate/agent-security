@@ -87,7 +87,24 @@ func (r logRow) export() auditExport {
 	}
 }
 
+// inert returns a copy of r that is safe to draw; see tui.Inert.
+func (r logRow) inert() logRow {
+	for _, f := range []*string{&r.id, &r.tool, &r.decision, &r.permission, &r.trust,
+		&r.agent, &r.session, &r.reason, &r.rule, &r.args} {
+		*f = tui.Inert(*f)
+	}
+	if r.dlp != nil {
+		dlp := make([]string, len(r.dlp))
+		for i, d := range r.dlp {
+			dlp[i] = tui.Inert(d)
+		}
+		r.dlp = dlp
+	}
+	return r
+}
+
 func (r logRow) stream() tui.StreamRow {
+	r = r.inert()
 	detail := r.args
 	if detail == "" {
 		detail = r.reason

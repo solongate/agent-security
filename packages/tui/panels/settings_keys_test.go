@@ -4,6 +4,7 @@
 package panels
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -128,6 +129,7 @@ func TestSettingsKeyMKeyOnlyAppliesToSelfAndLLEnabled(t *testing.T) {
 
 func TestSettingsKeyEKeyOnlyAppliesToLLPath(t *testing.T) {
 	p := newTestSettings(t)
+	p.haveLocal = true
 	for i, r := range p.allRows() {
 		if r.kind == "ll-path" {
 			p.sel = i
@@ -382,6 +384,7 @@ func TestActivateLLEnabledTogglesAndPersists(t *testing.T) {
 
 func TestActivateLLPathBeginsEditingWithCurrentPath(t *testing.T) {
 	p := newTestSettings(t)
+	p.haveLocal = true
 	p.local = client.LocalLogsConfig{Path: "/var/log/current"}
 	cmd := p.activate(setRow{kind: "ll-path"})
 	if cmd != nil {
@@ -392,6 +395,25 @@ func TestActivateLLPathBeginsEditingWithCurrentPath(t *testing.T) {
 	}
 	if p.input.Value() != "/var/log/current" {
 		t.Errorf("input value=%q, want the current path prefilled", p.input.Value())
+	}
+}
+
+func TestActivateLLPathRefusesWithoutHaveLocal(t *testing.T) {
+	p := newTestSettings(t)
+	if p.activate(setRow{kind: "ll-path"}); p.editing != "" {
+		t.Errorf("editing=%q, want no editing without haveLocal", p.editing)
+	}
+}
+
+func TestActivateRefusesRowsThatFailedToLoad(t *testing.T) {
+	for _, kind := range []string{"self", "ll-enabled", "ll-path"} {
+		p := newTestSettings(t)
+		p.haveSelf, p.haveLocal = true, true
+		p.local = client.LocalLogsConfig{Enabled: true, Path: "/var/log/current"}
+		p.selfErr, p.localErr = errors.New("boom"), errors.New("boom")
+		if cmd := p.activate(setRow{kind: kind}); cmd != nil || p.editing != "" {
+			t.Errorf("%s: acted on a value that failed to load (cmd set=%v, editing=%q)", kind, cmd != nil, p.editing)
+		}
 	}
 }
 

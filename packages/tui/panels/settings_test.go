@@ -5,6 +5,8 @@ package panels
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -386,6 +388,94 @@ func TestUpdateKeyMsgDispatchesNavigation(t *testing.T) {
 	_, _ = p.Update(tea.KeyMsg{Type: tea.KeyDown}, settingsCtx(p))
 	if p.sel != 1 {
 		t.Errorf("expected sel to move down via key() dispatch, got %d", p.sel)
+	}
+}
+
+func TestSettingsViewKeepsLoadedRowsWhenOneLoaderFails(t *testing.T) {
+	boom := errors.New("boom")
+	v := 3
+	rows := map[string]string{
+		"guard":     "v3  latest v3",
+		"self":      "blocks agents editing",
+		"local":     "/var/log/audit",
+		"protected": "/etc/keep",
+	}
+	for failing := range rows {
+		t.Run(failing, func(t *testing.T) {
+			p := newTestSettings(t)
+			p.cols, p.rows = 120, 60
+			errFor := func(name string) error {
+				if name == failing {
+					return boom
+				}
+				return nil
+			}
+			protected := setProtectedMsg{genTag: p.tag(), err: errFor("protected")}
+			if protected.err == nil {
+				protected.rows = []protectedLine{{path: "/etc/keep"}}
+			}
+			for _, msg := range []tea.Msg{
+				setGuardMsg{genTag: p.tag(), data: client.GuardStatus{Latest: 3, Installed: &v, UpToDate: true}, err: errFor("guard")},
+				setSelfMsg{genTag: p.tag(), data: true, err: errFor("self")},
+				setLocalMsg{genTag: p.tag(), data: client.LocalLogsConfig{Path: "/var/log/audit"}, err: errFor("local")},
+				protected,
+			} {
+				p.Update(msg, settingsCtx(p))
+			}
+
+			view := p.View(settingsCtx(p))
+			for name, text := range rows {
+				if got, want := strings.Contains(view, text), name != failing; got != want {
+					t.Errorf("%s row shown = %v, want %v", name, got, want)
+				}
+			}
+			for _, text := range []string{"doctor", "repair", "not loaded", "boom"} {
+				if !strings.Contains(view, text) {
+					t.Errorf("view is missing %q", text)
+				}
+			}
+		})
+	}
+}
+
+func TestSettingsViewWithUnreadablePolicyFile(t *testing.T) {
+	p := newTestSettings(t)
+	p.cols, p.rows = 120, 60
+	if err := os.MkdirAll(filepath.Dir(client.PolicyPath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(client.PolicyPath(), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	load := func() string {
+		for _, cmd := range []tea.Cmd{p.loadLocal(), p.loadGuard(), p.loadSelf(), p.loadProtected()} {
+			p.Update(cmd(), settingsCtx(p))
+		}
+		return p.View(settingsCtx(p))
+	}
+
+	view := load()
+	for _, text := range []string{"latest v", "doctor", "repair", "LOCAL LOGS", "PROTECTED PATHS"} {
+		if !strings.Contains(view, text) {
+			t.Errorf("view is missing %q:\n%s", text, view)
+		}
+	}
+	if n := strings.Count(view, "is not valid JSON"); n != 1 {
+		t.Errorf("the shared error is spelled out %d times, want 1:\n%s", n, view)
+	}
+
+	if err := os.Remove(client.PolicyPath()); err != nil {
+		t.Fatal(err)
+	}
+	if view := load(); strings.Contains(view, "not loaded") {
+		t.Errorf("the errors should clear once the file loads:\n%s", view)
+	}
+}
+
+func TestSettingsViewLoading(t *testing.T) {
+	p := newTestSettings(t)
+	if view := p.View(settingsCtx(p)); !strings.Contains(view, "loading") {
+		t.Errorf("view before any result = %q, want the loading line", view)
 	}
 }
 

@@ -11,7 +11,7 @@
 
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -49,17 +49,24 @@ function fakeGuard(path, { code = 0, response } = {}) {
   writeFileSync(path, [
     '#!/bin/sh',
     'd=$(dirname "$0")',
-    'printf "%s\\n" "$@" > "$d/args"',
-    'cat > "$d/stdin"',
+    // Telemetry does not await the guard. Publish argv and stdin together
+    // only after EOF, even when several messages finish at once.
+    'pending=$(mktemp -d "$d/pending.XXXXXX") || exit 1',
+    'printf "%s\\n" "$@" > "$pending/args" || exit 1',
+    'cat > "$pending/stdin" || exit 1',
+    'mv "$pending" "$d/call.${pending##*.}" || exit 1',
     'cat "$d/response"',
     `exit ${code}`,
     '',
   ].join('\n'));
   chmodSync(path, 0o755);
+  const records = () => readdirSync(dir).filter((name) => name.startsWith('call.'));
   return {
-    called: () => existsSync(join(dir, 'stdin')),
-    args: () => readFileSync(join(dir, 'args'), 'utf8').trim().split('\n'),
-    stdin: () => JSON.parse(readFileSync(join(dir, 'stdin'), 'utf8')),
+    called: () => records().length > 0,
+    calls: () => records().map((name) => ({
+      args: readFileSync(join(dir, name, 'args'), 'utf8').trim().split('\n'),
+      stdin: JSON.parse(readFileSync(join(dir, name, 'stdin'), 'utf8')),
+    })),
   };
 }
 
@@ -146,8 +153,9 @@ describe('tool.execute.before', { skip }, () => {
       { tool: 'bash', sessionID: 's1', callID: 'c1' },
       { args: { command: 'ls' } },
     );
-    assert.deepEqual(guard.args(), ['opencode', 'OpenCode']);
-    assert.deepEqual(guard.stdin(), {
+    const [call] = guard.calls();
+    assert.deepEqual(call.args, ['opencode', 'OpenCode']);
+    assert.deepEqual(call.stdin, {
       tool_name: 'bash',
       tool_input: { command: 'ls' },
       session_id: 's1',
@@ -215,8 +223,9 @@ describe('tool.execute.after', { skip }, () => {
 
   test('sends an audit record to the guard', async () => {
     const guard = await run(undefined, { output: 'SECRET=1' });
-    assert.deepEqual(guard.args(), ['audit', 'opencode', 'OpenCode']);
-    assert.deepEqual(guard.stdin(), {
+    const [call] = guard.calls();
+    assert.deepEqual(call.args, ['audit', 'opencode', 'OpenCode']);
+    assert.deepEqual(call.stdin, {
       tool_name: 'bash',
       tool_input: { command: 'env' },
       tool_response: 'SECRET=1',
@@ -282,8 +291,9 @@ describe('event', { skip }, () => {
       },
     });
     await waitFor(guard.called);
-    assert.deepEqual(guard.args(), ['tokens', 'opencode', 'OpenCode']);
-    assert.deepEqual(guard.stdin(), {
+    const [call] = guard.calls();
+    assert.deepEqual(call.args, ['tokens', 'opencode', 'OpenCode']);
+    assert.deepEqual(call.stdin, {
       opencode: true,
       tokens: true,
       session_id: 's1',
@@ -297,6 +307,26 @@ describe('event', { skip }, () => {
       total: 21,
       at: 1700000000000,
     });
+  });
+
+  test('keeps concurrent token reports paired with their turns', async () => {
+    const { guard, event } = await setup();
+    const messages = [1, 2, 3, 4].map((n) => ({
+      id: `message-${n}`, sessionID: `session-${n}`, role: 'assistant',
+      time: { completed: 1700000000000 + n }, tokens: { input: n, output: 10 },
+    }));
+    await Promise.all(messages.map((info) => event({
+      event: { type: 'message.updated', properties: { info } },
+    })));
+    await waitFor(() => guard.calls().length >= messages.length);
+    const calls = guard.calls().sort((a, b) => a.stdin.at - b.stdin.at);
+    assert.equal(calls.length, messages.length);
+    for (const [i, { args, stdin }] of calls.entries()) {
+      assert.deepEqual(args, ['tokens', 'opencode', 'OpenCode']);
+      assert.equal(stdin.turn_key, messages[i].id);
+      assert.equal(stdin.session_id, messages[i].sessionID);
+      assert.equal(stdin.total, messages[i].tokens.input + 10);
+    }
   });
 
   test('ignores user messages and assistant messages still streaming', async () => {

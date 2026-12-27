@@ -25,22 +25,11 @@ func (p *Settings) View(ctx tui.PanelContext) string {
 	return clip(p.viewList(), p.cols, p.rows)
 }
 
-func (p *Settings) firstError() error {
-	for _, e := range []error{p.localErr, p.guardErr, p.selfErr} {
-		if e != nil {
-			return e
-		}
-	}
-	return nil
-}
-
 func (p *Settings) viewList() string {
-	loading := !p.haveLocal && !p.haveGuard && !p.haveSelf && p.firstError() == nil
-	raw := p.firstError()
-
-	err := raw
-	if err != nil || loading {
-		return dataView(loading, err, false, "", "")
+	loaded := p.haveLocal || p.haveGuard || p.haveSelf
+	failed := p.localErr != nil || p.guardErr != nil || p.selfErr != nil
+	if !loaded && !failed {
+		return dataView(true, nil, false, "", "")
 	}
 
 	rows := p.allRows()
@@ -54,6 +43,19 @@ func (p *Settings) viewList() string {
 	var lines []flat
 	push := func(text, key string) { lines = append(lines, flat{text, key}) }
 
+	// Most loaders read the same policy file, so one broken file fails them
+	// together. Each distinct error is spelled out once, where it first shows.
+	shown := map[string]bool{}
+	reason := func(err error) {
+		if err == nil || shown[err.Error()] {
+			return
+		}
+		shown[err.Error()] = true
+		for _, l := range wrapWords(err.Error(), max(20, p.cols-6)) {
+			push(stBad.Render("      "+l), "")
+		}
+	}
+
 	lastSec := ""
 	for _, r := range rows {
 		sec := sectionOf(r)
@@ -66,6 +68,15 @@ func (p *Settings) viewList() string {
 
 		}
 		push(p.rowLine(r, r.key() == curKey && p.focused), r.key())
+
+		switch r.kind {
+		case "guard":
+			reason(p.guardErr)
+		case "self":
+			reason(p.selfErr)
+		case "ll-path":
+			reason(p.localErr)
+		}
 
 		if r.kind == "repair" && p.repairReport != nil {
 			rep := p.repairReport
@@ -121,6 +132,15 @@ func (p *Settings) viewList() string {
 				push(st.Render("    "+mark+" "+pad(c.Name, 16)+" "+c.Detail), "")
 			}
 		}
+	}
+
+	if p.protectedErr != nil {
+		push(" ", "")
+		l := newLine(false)
+		l.put("PROTECTED PATHS  ", stAccentB)
+		putFailed(l, p.protectedErr)
+		push(l.String(), "")
+		reason(p.protectedErr)
 	}
 
 	if len(p.protected) > 0 {
@@ -207,6 +227,16 @@ func (p *Settings) sectionDesc(sec string) string {
 	return "where the hooks write this machine's audit trail"
 }
 
+// putFailed marks a value that could not be read, and reports whether it did.
+func putFailed(l *lineBuf, err error) bool {
+	if err == nil {
+		return false
+	}
+	l.put("✗ not loaded", stBad)
+	l.put(" · r retries", stDim)
+	return true
+}
+
 func (p *Settings) rowLine(r setRow, isCur bool) string {
 	l := newLine(false)
 	if isCur {
@@ -231,6 +261,9 @@ func (p *Settings) rowLine(r setRow, isCur bool) string {
 
 	case "guard":
 		l.put(pad("guard", 11), stDim)
+		if putFailed(l, p.guardErr) {
+			break
+		}
 		if !p.haveGuard {
 			l.put("…", stDim)
 			break
@@ -251,6 +284,9 @@ func (p *Settings) rowLine(r setRow, isCur bool) string {
 
 	case "self":
 		l.put(pad("self-prot", 11), stDim)
+		if putFailed(l, p.selfErr) {
+			break
+		}
 		if p.haveSelf {
 			txt, st := onOff(p.selfProt)
 			l.put(txt, st)
@@ -274,12 +310,18 @@ func (p *Settings) rowLine(r setRow, isCur bool) string {
 
 	case "ll-enabled":
 		l.put(pad("enabled", 11), stDim)
+		if putFailed(l, p.localErr) {
+			break
+		}
 		txt, st := onOff(p.haveLocal && p.local.Enabled)
 		l.put(txt, st)
 		l.put("   enter toggles", stDim)
 
 	case "ll-path":
 		l.put(pad("path", 11), stDim)
+		if putFailed(l, p.localErr) {
+			break
+		}
 		switch {
 		case !p.haveLocal || p.local.Path == "":
 			l.put("not set, enter to edit", stDim)

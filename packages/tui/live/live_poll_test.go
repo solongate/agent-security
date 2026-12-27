@@ -134,6 +134,40 @@ func TestIngestLocalAllStaleIsNoop(t *testing.T) {
 	}
 }
 
+func TestIngestLocalKeepsSameMillisecondEventsAcrossPolls(t *testing.T) {
+	read := tui.LocalLogLine{At: 100, Tool: "Read"}
+	deny := tui.LocalLogLine{At: 100, Tool: "Bash", Decision: "DENY"}
+	next := tui.LocalLogLine{At: 101, Tool: "Edit"}
+
+	p := &Live{}
+	// Each poll reads the tail again, so earlier lines come back every time.
+	for i, poll := range []struct {
+		lines []tui.LocalLogLine
+		want  string
+	}{
+		{[]tui.LocalLogLine{read}, "Read"},
+		{[]tui.LocalLogLine{read, deny}, "Read Bash"},
+		{[]tui.LocalLogLine{read, deny}, "Read Bash"},
+		{[]tui.LocalLogLine{read, deny, read}, "Read Bash Read"},
+		{[]tui.LocalLogLine{read, deny, read, next}, "Read Bash Read Edit"},
+		{[]tui.LocalLogLine{read, deny, read, next, next}, "Read Bash Read Edit Edit"},
+	} {
+		p.ingestLocal(poll.lines)
+		var got []string
+		ids := map[string]bool{}
+		for _, e := range p.local {
+			got = append(got, e.Tool)
+			ids[e.ID] = true
+		}
+		if s := strings.Join(got, " "); s != poll.want {
+			t.Fatalf("after poll %d: shown = %q, want %q", i+1, s, poll.want)
+		}
+		if len(ids) != len(p.local) {
+			t.Fatalf("after poll %d: %d distinct IDs for %d events", i+1, len(ids), len(p.local))
+		}
+	}
+}
+
 func TestIngestLocalBackfillDoesNotMovePulseButLivePollDoes(t *testing.T) {
 	p := &Live{}
 	// First call: lastLocalTS starts at 0, so this is a "backfill" and must

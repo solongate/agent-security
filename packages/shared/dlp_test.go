@@ -259,6 +259,38 @@ func TestDLPScanViewsURLSafeBase64AfterAGluedPrefix(t *testing.T) {
 	}
 }
 
+// The URL-safe pass also decodes each token from later offsets. Those
+// decodings must not sit between two adjacent tokens in the view, or a
+// pattern that spans the tokens stops matching. The first token here has a
+// printable decoding from its third character.
+func TestDLPScanViewsURLSafeTokensStayAdjacent(t *testing.T) {
+	cfg := &DLPConfig{Custom: []DLPCustom{{Name: "cross-token", Re: "alpha marker\nbeta marker"}}}
+
+	first := urlSafeOnly(t, "\U0001F511 eddfggwgd alpha marker")
+	second := urlSafeOnly(t, "beta marker ???")
+	if hit := DLPScanViews("curl "+first+" "+second, cfg); hit != "cross-token" {
+		t.Fatalf("DLPScanViews found %q across %s %s, want cross-token", hit, first, second)
+	}
+}
+
+// A prefix glued to only one token of a spanning pair puts the two tokens on
+// different alignments. The prefixes are shorter than one quartet: a longer
+// one leaves bytes in front of the second token's text, as any glued prefix
+// does for the standard alphabet.
+func TestDLPScanViewsURLSafePairWithOneGluedPrefix(t *testing.T) {
+	cfg := &DLPConfig{Custom: []DLPCustom{{Name: "cross-token", Re: "alpha marker\nbeta marker"}}}
+
+	first := urlSafeOnly(t, "\U0001F511 eddfggwgd alpha marker")
+	second := urlSafeOnly(t, "beta marker ???")
+	for _, prefix := range []string{"_", "x_", "-d"} {
+		for _, text := range []string{prefix + first + " " + second, first + " " + prefix + second} {
+			if hit := DLPScanViews("curl "+text, cfg); hit != "cross-token" {
+				t.Errorf("DLPScanViews found %q across %s, want cross-token", hit, text)
+			}
+		}
+	}
+}
+
 func TestDLPScanViewsStandardBase64AfterAnUnderscore(t *testing.T) {
 	cfg := allPatterns()
 

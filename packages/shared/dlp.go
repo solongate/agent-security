@@ -368,6 +368,19 @@ func dlpB64DecodeWith(tok string, enc *base64.Encoding) []byte {
 	return b
 }
 
+func longestPrintableRun(b []byte) int {
+	longest, run := 0, 0
+	for _, c := range b {
+		if c >= 0x20 && c <= 0x7e {
+			run++
+			longest = max(longest, run)
+			continue
+		}
+		run = 0
+	}
+	return longest
+}
+
 func hasPrintableRun(b []byte, n int) bool {
 	run := 0
 	for _, c := range b {
@@ -384,12 +397,17 @@ func hasPrintableRun(b []byte, n int) bool {
 }
 
 // decodedBase64Reader streams printable decoded tokens as a newline-separated
-// view, retaining at most one decoded token at a time.
+// view, retaining at most one decoded token at a time. Each token appears
+// once, so adjacent tokens stay adjacent and a pattern can match across them.
+// By default every token is decoded from its own start. With bestShift, a
+// token is decoded from the offset its alphabet allows that gives the longest
+// printable run, which puts each token on its own alignment when a prefix is
+// glued to some tokens and not others.
 type decodedBase64Reader struct {
 	sources         []string
+	bestShift       bool
 	alphabet        int
 	source          int
-	pending         [][]byte
 	offset          int
 	current         []byte
 	trailingNewline bool
@@ -397,11 +415,6 @@ type decodedBase64Reader struct {
 
 func (r *decodedBase64Reader) nextToken() []byte {
 	for r.alphabet < len(dlpB64Alphabets) {
-		if len(r.pending) > 0 {
-			next := r.pending[0]
-			r.pending = r.pending[1:]
-			return next
-		}
 		if r.source >= len(r.sources) {
 			r.alphabet++
 			r.source = 0
@@ -427,9 +440,33 @@ func (r *decodedBase64Reader) nextToken() []byte {
 		if alphabet.needsAny != "" && !strings.ContainsAny(tok, alphabet.needsAny) {
 			continue
 		}
-		r.pending = dlpB64Decodings(tok, alphabet.enc, alphabet.shifts)
+		shifts := 1
+		if r.bestShift {
+			shifts = alphabet.shifts
+		}
+		var best []byte
+		bestRun := 7
+		for shift := 0; shift < shifts && len(tok)-shift >= 12; shift++ {
+			decoded := dlpB64DecodeWith(tok[shift:], alphabet.enc)
+			if run := longestPrintableRun(decoded); run > bestRun {
+				best, bestRun = decoded, run
+			}
+		}
+		if best != nil {
+			return best
+		}
 	}
 	return nil
+}
+
+// dlpMatchDecodedViews runs re over the view that decodes each token from its
+// own start, then over the view that decodes each token from its most
+// printable offset.
+func dlpMatchDecodedViews(re *regexp.Regexp, sources []string) bool {
+	if re.MatchReader(bufio.NewReader(&decodedBase64Reader{sources: sources})) {
+		return true
+	}
+	return re.MatchReader(bufio.NewReader(&decodedBase64Reader{sources: sources, bestShift: true}))
 }
 
 func (r *decodedBase64Reader) Read(p []byte) (int, error) {
@@ -492,7 +529,7 @@ func DLPScanViews(text string, cfg *DLPConfig) string {
 		if err != nil {
 			continue
 		}
-		if re.MatchReader(bufio.NewReader(&decodedBase64Reader{sources: customSources})) {
+		if dlpMatchDecodedViews(re, customSources) {
 			name := c.Name
 			if name == "" {
 				name = "custom pattern"
@@ -508,7 +545,7 @@ func DLPScanViews(text string, cfg *DLPConfig) string {
 		if !enabled[pattern.Name] || !dlpPatternCanMatchAcrossDecodedTokens(pattern.Re) {
 			continue
 		}
-		if pattern.Re.MatchReader(bufio.NewReader(&decodedBase64Reader{sources: customSources})) {
+		if dlpMatchDecodedViews(pattern.Re, customSources) {
 			consider(pattern.Name)
 		}
 	}

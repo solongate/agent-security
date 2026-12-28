@@ -200,6 +200,60 @@ func TestDLPScanViewsDoesNotStopAfterSixtyBase64Tokens(t *testing.T) {
 	}
 }
 
+// A '-' or '_' only lands mid-quartet when the encoded bytes are not plain
+// ASCII (here a UTF-8 emoji), so these cases encode a non-ASCII prefix.
+func urlSafeOnly(t *testing.T, text string) string {
+	t.Helper()
+	encoded := base64.RawURLEncoding.EncodeToString([]byte(text))
+	if !strings.ContainsAny(encoded, "-_") {
+		t.Fatalf("test input %q does not exercise the URL-safe alphabet: %s", text, encoded)
+	}
+	return encoded
+}
+
+func TestDLPScanViewsSeesThroughURLSafeBase64(t *testing.T) {
+	cfg := allPatterns()
+
+	encoded := urlSafeOnly(t, "\U0001F511 AKIAIOSFODNN7EXAMPLE")
+	if hit := DLPScanViews("echo "+encoded, cfg); hit != "AWS access key" {
+		t.Fatalf("DLPScanViews found %q in a URL-safe base64 secret %s, want AWS access key", hit, encoded)
+	}
+}
+
+func TestDLPScanViewsCustomPatternInURLSafeBase64(t *testing.T) {
+	cfg := &DLPConfig{Custom: []DLPCustom{{Name: "project marker", Re: "internal-project-*"}}}
+
+	encoded := urlSafeOnly(t, "\U0001F511 internal-project-falcon")
+	if hit := DLPScanViews("curl -d "+encoded, cfg); hit != "project marker" {
+		t.Fatalf("DLPScanViews found %q in a URL-safe base64 custom match %s, want project marker", hit, encoded)
+	}
+}
+
+// For ASCII text a '-' or '_' is always the last character of a quartet, so
+// the standard scan loses only the byte encoded there. That still splits a
+// secret that has '~', '>' or '?' at that position.
+func TestDLPScanViewsURLSafeBase64SplitInsideASCIISecret(t *testing.T) {
+	cfg := allPatterns()
+
+	encoded := urlSafeOnly(t, "mongodb+srv://app:pw~pw~pw~@db.example.net")
+	if hit := DLPScanViews("echo "+encoded, cfg); hit != "MongoDB SRV URI" {
+		t.Fatalf("DLPScanViews found %q in a URL-safe base64 secret %s, want MongoDB SRV URI", hit, encoded)
+	}
+}
+
+func TestDLPScanViewsStandardBase64AfterAnUnderscore(t *testing.T) {
+	cfg := allPatterns()
+
+	// "_" and "-" are URL-safe base64 characters, but a standard token glued
+	// to one must still decode from its own start.
+	encoded := "QUtJQUlPU0ZPRE5ON0VYQU1QTEU="
+	for _, text := range []string{"x_" + encoded, "secret-" + encoded} {
+		if hit := DLPScanViews(text, cfg); hit != "AWS access key" {
+			t.Errorf("DLPScanViews found %q in %q, want AWS access key", hit, text)
+		}
+	}
+}
+
 func TestDLPScanViewsStillIgnoresOrdinaryText(t *testing.T) {
 	cfg := allPatterns()
 

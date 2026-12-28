@@ -171,7 +171,27 @@ var (
 	reShellQuoteChars = regexp.MustCompile("[`'\"\\\\]")
 
 	reB64Token = regexp.MustCompile(`[A-Za-z0-9+/]{12,}={0,2}`)
+
+	// URL-safe base64 (RFC 4648 section 5) uses '-' and '_' where the
+	// standard alphabet uses '+' and '/'. The standard scan splits such a
+	// token at each '-' or '_'. The byte encoded there is dropped, so a match
+	// that spans it is missed, and when the split falls mid-quartet (which
+	// non-ASCII input causes) the rest decodes to noise. Tokens without '-'
+	// or '_' are left to the standard scan.
+	reB64URLToken = regexp.MustCompile(`[A-Za-z0-9_-]{12,}={0,2}`)
 )
+
+// dlpB64Alphabets lists the base64 alphabets DLP decodes, in scan order.
+// Each token is decoded from its own start, so the standard pass keeps
+// finding a standard token glued to a '-' or '_'.
+var dlpB64Alphabets = []struct {
+	re       *regexp.Regexp
+	enc      *base64.Encoding
+	needsAny string
+}{
+	{reB64Token, base64.RawStdEncoding, ""},
+	{reB64URLToken, base64.RawURLEncoding, "-_"},
+}
 
 const (
 	dlpPEMSeekBegin = iota
@@ -314,12 +334,16 @@ func (m *dlpPEMMatcher) feed(data []byte) bool {
 }
 
 func dlpB64Decode(tok string) []byte {
+	return dlpB64DecodeWith(tok, base64.RawStdEncoding)
+}
+
+func dlpB64DecodeWith(tok string, enc *base64.Encoding) []byte {
 	s := strings.TrimRight(tok, "=")
 
 	if len(s)%4 == 1 {
 		s = s[:len(s)-1]
 	}
-	b, err := base64.RawStdEncoding.DecodeString(s)
+	b, err := enc.DecodeString(s)
 	if err != nil {
 		return nil
 	}
@@ -345,6 +369,7 @@ func hasPrintableRun(b []byte, n int) bool {
 // view, retaining at most one decoded token at a time.
 type decodedBase64Reader struct {
 	sources         []string
+	alphabet        int
 	source          int
 	offset          int
 	current         []byte
@@ -352,14 +377,21 @@ type decodedBase64Reader struct {
 }
 
 func (r *decodedBase64Reader) nextToken() []byte {
-	for r.source < len(r.sources) {
+	for r.alphabet < len(dlpB64Alphabets) {
+		if r.source >= len(r.sources) {
+			r.alphabet++
+			r.source = 0
+			r.offset = 0
+			continue
+		}
+		alphabet := dlpB64Alphabets[r.alphabet]
 		src := r.sources[r.source]
 		if r.offset >= len(src) {
 			r.source++
 			r.offset = 0
 			continue
 		}
-		loc := reB64Token.FindStringIndex(src[r.offset:])
+		loc := alphabet.re.FindStringIndex(src[r.offset:])
 		if loc == nil {
 			r.source++
 			r.offset = 0
@@ -367,7 +399,11 @@ func (r *decodedBase64Reader) nextToken() []byte {
 		}
 		start, end := r.offset+loc[0], r.offset+loc[1]
 		r.offset = end
-		decoded := dlpB64Decode(src[start:end])
+		tok := src[start:end]
+		if alphabet.needsAny != "" && !strings.ContainsAny(tok, alphabet.needsAny) {
+			continue
+		}
+		decoded := dlpB64DecodeWith(tok, alphabet.enc)
 		if len(decoded) > 0 && hasPrintableRun(decoded, 8) {
 			return decoded
 		}
@@ -458,19 +494,25 @@ func DLPScanViews(text string, cfg *DLPConfig) string {
 
 	pemMatcher := newDLPPEMMatcher()
 	scanBase64 := func(src string) {
-		for offset := 0; offset < len(src); {
-			loc := reB64Token.FindStringIndex(src[offset:])
-			if loc == nil {
-				break
+		for _, alphabet := range dlpB64Alphabets {
+			for offset := 0; offset < len(src); {
+				loc := alphabet.re.FindStringIndex(src[offset:])
+				if loc == nil {
+					break
+				}
+				start, end := offset+loc[0], offset+loc[1]
+				offset = end
+				tok := src[start:end]
+				if alphabet.needsAny != "" && !strings.ContainsAny(tok, alphabet.needsAny) {
+					continue
+				}
+				decoded := dlpB64DecodeWith(tok, alphabet.enc)
+				if len(decoded) > 0 && hasPrintableRun(decoded, 8) {
+					consider(DLPScan(string(decoded), cfg))
+					pemMatcher.feed(decoded)
+					pemMatcher.feed([]byte{'\n'})
+				}
 			}
-			start, end := offset+loc[0], offset+loc[1]
-			decoded := dlpB64Decode(src[start:end])
-			if len(decoded) > 0 && hasPrintableRun(decoded, 8) {
-				consider(DLPScan(string(decoded), cfg))
-				pemMatcher.feed(decoded)
-				pemMatcher.feed([]byte{'\n'})
-			}
-			offset = end
 		}
 	}
 	scanBase64(text)

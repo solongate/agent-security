@@ -70,7 +70,9 @@ func (p ParsedArgs) FlagNumOK(name string) (int, bool) {
 		return 0, false
 	}
 	n, err := strconv.ParseFloat(s, 64)
-	if err != nil || math.IsInf(n, 0) || math.IsNaN(n) {
+	// Converting a float outside the int range gives a platform-dependent value (on amd64,
+	// math.MinInt64 for 1e30), so such values are rejected like Inf and NaN.
+	if err != nil || math.IsNaN(n) || n < math.MinInt || n >= math.MaxInt+1 {
 		return 0, false
 	}
 	return int(n), true

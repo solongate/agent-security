@@ -111,6 +111,10 @@ func TestFlagNum(t *testing.T) {
 		{"inf rejected", []string{"--n", "Inf"}, "n", 0, false},
 		{"neg inf rejected", []string{"--n", "-Inf"}, "n", 0, false},
 		{"nan rejected", []string{"--n", "NaN"}, "n", 0, false},
+		{"too large for an int rejected", []string{"--n", "1e30"}, "n", 0, false},
+		{"too small for an int rejected", []string{"--n", "-1e30"}, "n", 0, false},
+		{"just past the largest int rejected", []string{"--n", "9223372036854775808"}, "n", 0, false},
+		{"negative int kept", []string{"--n", "-5"}, "n", -5, true},
 		{"absent", nil, "n", 0, false},
 	}
 	for _, tc := range cases {

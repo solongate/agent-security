@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/text/width"
+
 	"github.com/solongate/agent-security/packages/core/term"
 )
 
@@ -126,13 +128,19 @@ var ansi = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 func DisplayWidth(s string) int {
 	n := 0
 	for _, r := range ansi.ReplaceAllString(s, "") {
-		if r > 0xFFFF {
-			n += 2
-		} else {
-			n++
-		}
+		n += runeWidth(r)
 	}
 	return n
+}
+
+// runeWidth is the number of terminal columns r takes: two for the characters Unicode marks as
+// East Asian wide or fullwidth (CJK, Hangul, fullwidth forms, most emoji), one for the rest.
+func runeWidth(r rune) int {
+	switch width.LookupRune(r).Kind() {
+	case width.EastAsianWide, width.EastAsianFullwidth:
+		return 2
+	}
+	return 1
 }
 
 func PadRight(s string, n int) string {
@@ -190,10 +198,7 @@ func Truncate(s string, n int) string {
 	var b strings.Builder
 	used := 0
 	for _, r := range s {
-		w := 1
-		if r > 0xFFFF {
-			w = 2
-		}
+		w := runeWidth(r)
 		if used+w > limit {
 			break
 		}

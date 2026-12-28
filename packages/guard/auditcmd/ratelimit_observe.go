@@ -4,7 +4,9 @@
 package auditcmd
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -35,9 +37,16 @@ func readLastEvalMs(toolName, sessionID string) *float64 {
 	return readLastEvalFlag(dir, toolName, sessionID)
 }
 
+// evalRingTail is how much of the end of the ring readEvalRing reads. The
+// guard appends a record to the ring on every call and nothing trims it, so
+// reading the whole file made each audit slower the longer the project had
+// been in use. Only records from the last 2.5 seconds count, and they are the
+// newest lines.
+const evalRingTail = 64 * 1024
+
 func readEvalRing(dir, sessionID string) (result *float64) {
 	defer func() { recover() }()
-	b, err := os.ReadFile(filepath.Join(dir, ".eval-ring.jsonl"))
+	b, err := readRingTail(filepath.Join(dir, ".eval-ring.jsonl"), evalRingTail)
 	if err != nil {
 		return nil
 	}
@@ -72,6 +81,30 @@ func readEvalRing(dir, sessionID string) (result *float64) {
 	}
 	avg := math.Round(math.Max(0, sum/float64(len(recent))))
 	return &avg
+}
+
+// readRingTail returns the whole lines in the last n bytes of file. It reads
+// from one byte earlier and drops everything up to the first newline, so a
+// line the window cuts is skipped and a line that starts exactly where the
+// window opens is kept.
+func readRingTail(file string, n int64) ([]byte, error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if st.Size() <= n {
+		return io.ReadAll(f)
+	}
+	b, err := io.ReadAll(io.NewSectionReader(f, st.Size()-n-1, n+1))
+	if err != nil {
+		return nil, err
+	}
+	return b[bytes.IndexByte(b, '\n')+1:], nil
 }
 
 func readLastEvalFlag(dir, toolName, sessionID string) (result *float64) {

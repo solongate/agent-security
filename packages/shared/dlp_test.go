@@ -241,6 +241,24 @@ func TestDLPScanViewsURLSafeBase64SplitInsideASCIISecret(t *testing.T) {
 	}
 }
 
+// '-' and '_' are common in plain text, so a URL-safe token glued to such a
+// prefix is matched together with it. The prefixes cover each length mod 4.
+func TestDLPScanViewsURLSafeBase64AfterAGluedPrefix(t *testing.T) {
+	cfg := allPatterns()
+	custom := &DLPConfig{Custom: []DLPCustom{{Name: "project marker", Re: "internal-project-*"}}}
+
+	aws := urlSafeOnly(t, "\U0001F511 AKIAIOSFODNN7EXAMPLE")
+	marker := urlSafeOnly(t, "\U0001F511 internal-project-falcon")
+	for _, prefix := range []string{"x_", "secret-", "-d", "a_b-"} {
+		if hit := DLPScanViews("echo "+prefix+aws, cfg); hit != "AWS access key" {
+			t.Errorf("DLPScanViews found %q in %s%s, want AWS access key", hit, prefix, aws)
+		}
+		if hit := DLPScanViews("curl "+prefix+marker, custom); hit != "project marker" {
+			t.Errorf("DLPScanViews found %q in %s%s, want project marker", hit, prefix, marker)
+		}
+	}
+}
+
 func TestDLPScanViewsStandardBase64AfterAnUnderscore(t *testing.T) {
 	cfg := allPatterns()
 

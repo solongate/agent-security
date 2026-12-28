@@ -182,15 +182,33 @@ var (
 )
 
 // dlpB64Alphabets lists the base64 alphabets DLP decodes, in scan order.
-// Each token is decoded from its own start, so the standard pass keeps
-// finding a standard token glued to a '-' or '_'.
+// The standard pass decodes each token from its own start, so it keeps
+// finding a standard token glued to a '-' or '_'. The URL-safe pass also
+// decodes from the next three characters: '-' and '_' are common in plain
+// text, so a URL-safe token glued to a prefix such as "x_" or "secret-" is
+// matched together with that prefix and would otherwise decode out of
+// alignment.
 var dlpB64Alphabets = []struct {
 	re       *regexp.Regexp
 	enc      *base64.Encoding
 	needsAny string
+	shifts   int
 }{
-	{reB64Token, base64.RawStdEncoding, ""},
-	{reB64URLToken, base64.RawURLEncoding, "-_"},
+	{reB64Token, base64.RawStdEncoding, "", 1},
+	{reB64URLToken, base64.RawURLEncoding, "-_", 4},
+}
+
+// dlpB64Decodings returns the printable decodings of tok for one alphabet,
+// one per starting offset the alphabet allows.
+func dlpB64Decodings(tok string, enc *base64.Encoding, shifts int) [][]byte {
+	var out [][]byte
+	for shift := 0; shift < shifts && len(tok)-shift >= 12; shift++ {
+		decoded := dlpB64DecodeWith(tok[shift:], enc)
+		if len(decoded) > 0 && hasPrintableRun(decoded, 8) {
+			out = append(out, decoded)
+		}
+	}
+	return out
 }
 
 const (
@@ -371,6 +389,7 @@ type decodedBase64Reader struct {
 	sources         []string
 	alphabet        int
 	source          int
+	pending         [][]byte
 	offset          int
 	current         []byte
 	trailingNewline bool
@@ -378,6 +397,11 @@ type decodedBase64Reader struct {
 
 func (r *decodedBase64Reader) nextToken() []byte {
 	for r.alphabet < len(dlpB64Alphabets) {
+		if len(r.pending) > 0 {
+			next := r.pending[0]
+			r.pending = r.pending[1:]
+			return next
+		}
 		if r.source >= len(r.sources) {
 			r.alphabet++
 			r.source = 0
@@ -403,10 +427,7 @@ func (r *decodedBase64Reader) nextToken() []byte {
 		if alphabet.needsAny != "" && !strings.ContainsAny(tok, alphabet.needsAny) {
 			continue
 		}
-		decoded := dlpB64DecodeWith(tok, alphabet.enc)
-		if len(decoded) > 0 && hasPrintableRun(decoded, 8) {
-			return decoded
-		}
+		r.pending = dlpB64Decodings(tok, alphabet.enc, alphabet.shifts)
 	}
 	return nil
 }
@@ -506,8 +527,7 @@ func DLPScanViews(text string, cfg *DLPConfig) string {
 				if alphabet.needsAny != "" && !strings.ContainsAny(tok, alphabet.needsAny) {
 					continue
 				}
-				decoded := dlpB64DecodeWith(tok, alphabet.enc)
-				if len(decoded) > 0 && hasPrintableRun(decoded, 8) {
+				for _, decoded := range dlpB64Decodings(tok, alphabet.enc, alphabet.shifts) {
 					consider(DLPScan(string(decoded), cfg))
 					pemMatcher.feed(decoded)
 					pemMatcher.feed([]byte{'\n'})

@@ -85,6 +85,42 @@ func TestRulesUnmarshalRejectsNonArrayJSON(t *testing.T) {
 	}
 }
 
+func TestRulesEntriesKeepWhatWasStored(t *testing.T) {
+	in := `[{"id":"rule-1","effect":"DENY","later":true}, "not a rule object", {"id":"rule-2","priority":"high"}]`
+	var rules Rules
+	if err := json.Unmarshal([]byte(in), &rules); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	entries, err := rules.entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 3 {
+		t.Fatalf("got %d entries, want all 3, the unreadable ones included", len(entries))
+	}
+	if string(entries[0]) != `{"id":"rule-1","effect":"DENY","later":true}` {
+		t.Errorf("entry 0 = %s, want it as stored", entries[0])
+	}
+	entries[0] = json.RawMessage(`{}`)
+	if string(rules.Raw[0]) == `{}` {
+		t.Error("entries shares its backing array with Raw")
+	}
+
+	got := []string{entryID(entries[1]), entryID(entries[2])}
+	if got[0] != "" || got[1] != "rule-2" {
+		t.Errorf("entry ids = %q, want an empty one for the string and rule-2 for the unreadable rule", got)
+	}
+
+	built := Rules{Items: []PolicyRule{{ID: "rule-7", Effect: "ALLOW"}}}
+	entries, err = built.entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entryID(entries[0]) != "rule-7" {
+		t.Errorf("entries of rules built in Go = %s, want rule-7 encoded", entries)
+	}
+}
+
 func TestRulesMarshalWithNoItemsProducesEmptyArray(t *testing.T) {
 	out, err := json.Marshal(Rules{})
 	if err != nil {

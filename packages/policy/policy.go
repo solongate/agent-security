@@ -4,7 +4,9 @@
 package policy
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"regexp"
 	"sort"
 	"strings"
@@ -14,6 +16,15 @@ import (
 	"github.com/open-policy-agent/opa/v1/rego"
 	"github.com/solongate/agent-security/packages/shared"
 )
+
+// trustLevels mirrors the trust_levels map in ConvertRulesToRego.
+var trustLevels = map[string]int{
+	"UNTRUSTED": 0,
+	"VERIFIED":  1,
+	"TRUSTED":   2,
+}
+
+const defaultTrustLevel = "TRUSTED"
 
 func sortRulesByPriority(rules []PolicyRule) {
 	effective := func(r PolicyRule) float64 {
@@ -87,7 +98,7 @@ func BuildPolicyInput(args map[string]interface{}, toolName, cwd string) Input {
 		ToolName:   toolName,
 		Permission: shared.GuessPermission(toolName),
 
-		TrustLevel: "TRUSTED",
+		TrustLevel: defaultTrustLevel,
 		Arguments:  expanded,
 		Paths:      ExtractPaths(accessArgs, isExec),
 		Commands:   ExtractCommands(expanded),
@@ -390,6 +401,211 @@ func pathPatternsOf(c *PathConstraintSet) []string {
 	return nil
 }
 
+func trustLevelMeets(actual, minimum string) bool {
+	if minimum == "" {
+		return true
+	}
+	actualRank, ok := trustLevels[actual]
+	if !ok {
+		return false
+	}
+	minRank, ok := trustLevels[minimum]
+	if !ok {
+		return false
+	}
+	return actualRank >= minRank
+}
+
+func argValuesEqual(a, b interface{}) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	if sa, ok := a.(string); ok {
+		sb, ok := b.(string)
+		return ok && sa == sb
+	}
+	if ba, ok := a.(bool); ok {
+		bb, ok := b.(bool)
+		return ok && ba == bb
+	}
+	if fa, ok := a.(float64); ok {
+		fb, ok := b.(float64)
+		return ok && fa == fb
+	}
+	ja, errA := json.Marshal(a)
+	jb, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(ja, jb)
+}
+
+// regoCompareNumber mirrors OPA Rego's cross-type total order
+// (null < bool < number < string < array < object) for numeric comparisons.
+func regoCompareNumber(val interface{}, target float64) int {
+	if val == nil {
+		return -1
+	}
+	if _, ok := val.(bool); ok {
+		return -1
+	}
+	if f, ok := val.(float64); ok {
+		switch {
+		case f < target:
+			return -1
+		case f > target:
+			return 1
+		default:
+			return 0
+		}
+	}
+	return 1
+}
+
+// matchArgumentConstraints mirrors generateArgumentConstraintConditions in
+// rego.go. Every condition across all keys and operators is ANDed. It returns
+// hasConds=false when constraints carries no active conditions, hasConds=true
+// and hit!=nil when every condition matches, and hasConds=true and hit==nil
+// when at least one condition fails.
+func matchArgumentConstraints(constraints, args map[string]interface{}) (hasConds bool, hit *ruleHit) {
+	if len(constraints) == 0 {
+		return false, nil
+	}
+	keys := make([]string, 0, len(constraints))
+	for k := range constraints {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	var firstVal, firstPat string
+	record := func(key string, val interface{}, pat string) {
+		if firstPat != "" {
+			return
+		}
+		v := key + "=" + JSToString(val)
+		if len(v) > 60 {
+			v = v[:60]
+		}
+		firstVal = v
+		firstPat = pat
+	}
+
+	failed := false
+	for _, key := range keys {
+		constraint := constraints[key]
+
+		if s, ok := constraint.(string); ok {
+			hasConds = true
+			if failed {
+				continue
+			}
+			val, exists := args[key]
+			if !exists {
+				failed = true
+				continue
+			}
+			if s == "*" {
+				// In Rego, a bare reference succeeds iff defined and not false.
+				if b, isBool := val.(bool); isBool && !b {
+					failed = true
+					continue
+				}
+				record(key, val, key+"=*")
+			} else {
+				vs, isStr := val.(string)
+				if !isStr || vs != s {
+					failed = true
+					continue
+				}
+				record(key, val, key+"="+s)
+			}
+			continue
+		}
+
+		ops, ok := constraint.(map[string]interface{})
+		if !ok {
+			continue
+		}
+
+		checkOp := func(op string, eval func(val interface{}) bool) {
+			hasConds = true
+			if failed {
+				return
+			}
+			// In Rego, referencing a missing input key fails the rule body
+			// even under negation (not contains(...) / not (... in {...})).
+			val, exists := args[key]
+			if !exists || !eval(val) {
+				failed = true
+				return
+			}
+			record(key, val, key+" "+op)
+		}
+
+		strOp := func(name string, match func(s, target string) bool) {
+			target, ok := ops[name].(string)
+			if !ok {
+				return
+			}
+			checkOp(name, func(val interface{}) bool {
+				s, isStr := val.(string)
+				return isStr && match(s, target)
+			})
+		}
+		negStrOp := func(name string, match func(s, target string) bool) {
+			target, ok := ops[name].(string)
+			if !ok {
+				return
+			}
+			checkOp(name, func(val interface{}) bool {
+				s, isStr := val.(string)
+				return !isStr || !match(s, target)
+			})
+		}
+		setOp := func(name string, negate bool) {
+			arr, ok := ops[name].([]interface{})
+			if !ok {
+				return
+			}
+			checkOp(name, func(val interface{}) bool {
+				found := false
+				for _, elem := range arr {
+					if argValuesEqual(val, elem) {
+						found = true
+						break
+					}
+				}
+				if negate {
+					return !found
+				}
+				return found
+			})
+		}
+		numOp := func(name string, cmpOk func(cmp int) bool) {
+			target, ok := ops[name].(float64)
+			if !ok {
+				return
+			}
+			checkOp(name, func(val interface{}) bool {
+				return cmpOk(regoCompareNumber(val, target))
+			})
+		}
+
+		strOp("$contains", strings.Contains)
+		negStrOp("$notContains", strings.Contains)
+		strOp("$startsWith", strings.HasPrefix)
+		strOp("$endsWith", strings.HasSuffix)
+		setOp("$in", false)
+		setOp("$notIn", true)
+		numOp("$gt", func(c int) bool { return c > 0 })
+		numOp("$lt", func(c int) bool { return c < 0 })
+		numOp("$gte", func(c int) bool { return c >= 0 })
+		numOp("$lte", func(c int) bool { return c <= 0 })
+	}
+
+	if !hasConds || failed {
+		return hasConds, nil
+	}
+	return true, &ruleHit{"argument", firstVal, firstPat}
+}
+
 type ruleHit struct{ kind, value, pattern string }
 
 func ruleMatches(rule PolicyRule, args map[string]interface{}, isExec bool, toolName string) *ruleHit {
@@ -401,7 +617,15 @@ func ruleMatches(rule PolicyRule, args map[string]interface{}, isExec bool, tool
 	if rule.ToolPattern != "" && rule.ToolPattern != "*" && !matchToolPattern(toolName, rule.ToolPattern) {
 		return nil
 	}
+	// MinimumTrustLevel gates the entire rule just like generateConditions in
+	// rego.go; treating it as an OR branch would make the default "UNTRUSTED"
+	// value fire every rule regardless of its other constraints.
+	if rule.MinimumTrustLevel != "" && !trustLevelMeets(defaultTrustLevel, rule.MinimumTrustLevel) {
+		return nil
+	}
+	hasOtherConstraint := false
 	if pats := patternsOf(rule.FilenameConstraints); pats != nil {
+		hasOtherConstraint = true
 		for _, fn := range ExtractFilenames(args) {
 			for _, pat := range pats {
 				if MatchGlob(fn, pat) {
@@ -411,6 +635,7 @@ func ruleMatches(rule PolicyRule, args map[string]interface{}, isExec bool, tool
 		}
 	}
 	if pats := patternsOf(rule.URLConstraints); pats != nil {
+		hasOtherConstraint = true
 		for _, u := range ExtractURLs(args) {
 			for _, pat := range pats {
 				if MatchGlob(u, pat) {
@@ -420,6 +645,7 @@ func ruleMatches(rule PolicyRule, args map[string]interface{}, isExec bool, tool
 		}
 	}
 	if pats := patternsOf(rule.CommandConstraints); pats != nil {
+		hasOtherConstraint = true
 		for _, cmd := range ExtractCommands(args) {
 			for _, pat := range pats {
 				if MatchGlob(cmd, pat) {
@@ -433,6 +659,7 @@ func ruleMatches(rule PolicyRule, args map[string]interface{}, isExec bool, tool
 		}
 	}
 	if pats := pathPatternsOf(rule.PathConstraints); pats != nil {
+		hasOtherConstraint = true
 		for _, p := range ExtractPaths(args, isExec) {
 			for _, pat := range pats {
 				if MatchPathGlob(p, pat) {
@@ -441,6 +668,16 @@ func ruleMatches(rule PolicyRule, args map[string]interface{}, isExec bool, tool
 			}
 		}
 	}
+	hasArgConds, argHit := matchArgumentConstraints(rule.ArgumentConstraints, args)
+	if hasArgConds {
+		hasOtherConstraint = true
+		if argHit != nil {
+			return argHit
+		}
+	}
+	if !hasOtherConstraint && rule.MinimumTrustLevel != "" {
+		return &ruleHit{"trust level", defaultTrustLevel, rule.MinimumTrustLevel}
+	}
 	return nil
 }
 
@@ -448,6 +685,12 @@ func ruleMatches(rule PolicyRule, args map[string]interface{}, isExec bool, tool
 // constraints: a request is allowed only when every constraint kind the rule sets is satisfied. Any
 // single hit is enough for a DENY rule, which is why ruleMatches ORs them and must stay that way.
 func allowRuleMatches(rule PolicyRule, args map[string]interface{}, isExec bool, toolName string) bool {
+	if rule.ToolPattern != "" && rule.ToolPattern != "*" && !matchToolPattern(toolName, rule.ToolPattern) {
+		return false
+	}
+	if rule.MinimumTrustLevel != "" && !trustLevelMeets(defaultTrustLevel, rule.MinimumTrustLevel) {
+		return false
+	}
 	checks := []struct {
 		present bool
 		only    PolicyRule
@@ -467,7 +710,17 @@ func allowRuleMatches(rule PolicyRule, args map[string]interface{}, isExec bool,
 			return false
 		}
 	}
-	return constrained
+	hasArgConds, argHit := matchArgumentConstraints(rule.ArgumentConstraints, args)
+	if hasArgConds {
+		constrained = true
+		if argHit == nil {
+			return false
+		}
+	}
+	if !constrained {
+		return rule.MinimumTrustLevel != ""
+	}
+	return true
 }
 
 func FallbackEvaluate(rules []PolicyRule, mode string, args map[string]interface{}, toolName string) string {

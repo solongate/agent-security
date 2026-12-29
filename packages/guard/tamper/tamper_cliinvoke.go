@@ -7,8 +7,6 @@ import (
 	"path"
 	"regexp"
 	"strings"
-
-	"github.com/solongate/agent-security/packages/policy"
 )
 
 var cliBasenames = map[string]bool{
@@ -531,18 +529,48 @@ func cliBaseName(raw string) string {
 	return strings.TrimSuffix(strings.ToLower(path.Base(strings.ReplaceAll(tok, "\\", "/"))), ".exe")
 }
 
+// argsInvokeCLI checks every string a tool call carries, at any depth, not just
+// the few keys named command or script. A fixed key list let a CLI invocation
+// hide under an unlisted field or one level down in params. Free-text fields
+// are skipped: a commit message or description that happens to begin with
+// "solongate" is prose, not something the tool will run.
 func argsInvokeCLI(args map[string]interface{}) bool {
-	for _, k := range policy.SortedKeys(args) {
-		if !cliCommandFields[strings.ToLower(k)] {
-			continue
+	return valueInvokesCLI(args)
+}
+
+func valueInvokesCLI(v interface{}) bool {
+	switch t := v.(type) {
+	case string:
+		return commandInvokesCLI(t)
+	case []string:
+		for _, s := range t {
+			if commandInvokesCLI(s) {
+				return true
+			}
 		}
-		if s, ok := args[k].(string); ok && commandInvokesCLI(s) {
-			return true
+	case []interface{}:
+		for _, item := range t {
+			if valueInvokesCLI(item) {
+				return true
+			}
+		}
+	case map[string]interface{}:
+		for k, val := range t {
+			if cliFreeTextFields[strings.ToLower(k)] {
+				continue
+			}
+			if valueInvokesCLI(val) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-var cliCommandFields = map[string]bool{
-	"command": true, "cmd": true, "function": true, "script": true, "shell": true,
+// cliFreeTextFields are argument keys that carry prose for a human to read,
+// never a command line the tool executes.
+var cliFreeTextFields = map[string]bool{
+	"description": true, "message": true, "commit_message": true, "title": true,
+	"body": true, "summary": true, "comment": true, "content": true, "text": true,
+	"prompt": true, "note": true, "notes": true, "reason": true,
 }

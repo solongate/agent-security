@@ -5,8 +5,10 @@ package observability
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -52,6 +54,8 @@ func countCell(n *int) string {
 	return strconv.Itoa(*n)
 }
 
+// readTraceRing reads every line in full, whatever its length, as the other readers of the ring do.
+// A line cap would end the read at the first longer line and drop every record after it.
 func readTraceRing(dir string) ([]traceRecord, error) {
 	f, err := os.Open(filepath.Join(dir, ".eval-ring.jsonl"))
 	if err != nil {
@@ -60,16 +64,20 @@ func readTraceRing(dir string) ([]traceRecord, error) {
 	defer f.Close()
 
 	var out []traceRecord
-	s := bufio.NewScanner(f)
-	s.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for s.Scan() {
-		line := strings.TrimSpace(s.Text())
-		if line == "" {
-			continue
+	br := bufio.NewReader(f)
+	for {
+		line, err := br.ReadBytes('\n')
+		if line = bytes.TrimSpace(line); len(line) > 0 {
+			var r traceRecord
+			if json.Unmarshal(line, &r) == nil {
+				out = append(out, r)
+			}
 		}
-		var r traceRecord
-		if json.Unmarshal([]byte(line), &r) == nil {
-			out = append(out, r)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].TS > out[j].TS })

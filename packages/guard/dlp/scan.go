@@ -7,6 +7,12 @@ import (
 	"github.com/solongate/agent-security/packages/shared"
 )
 
+// maxDLPHits caps how many pattern names ScanText reports for one text. The
+// caller only needs enough names to name what leaked and to pick a denial
+// reason; scanning the rest of the pattern list cannot change the decision, so
+// the cap keeps a text that trips many patterns from costing a full sweep.
+const maxDLPHits = 5
+
 func ScanText(text string, cfg *shared.DLPConfig) []string {
 	if cfg == nil || text == "" || (len(cfg.Patterns) == 0 && len(cfg.Custom) == 0) {
 		return nil
@@ -23,7 +29,7 @@ func ScanText(text string, cfg *shared.DLPConfig) []string {
 		}
 		if re.MatchString(text) {
 			hits = append(hits, name)
-			if len(hits) >= 5 {
+			if len(hits) >= maxDLPHits {
 				return hits
 			}
 		}
@@ -39,7 +45,7 @@ func ScanText(text string, cfg *shared.DLPConfig) []string {
 		}
 		if re.MatchString(text) {
 			hits = append(hits, name)
-			if len(hits) >= 5 {
+			if len(hits) >= maxDLPHits {
 				return hits
 			}
 		}

@@ -16,6 +16,11 @@ type DLPConfig struct {
 }
 
 type RateLimit struct {
+	// Mode is not read anywhere. Whether a rate limit blocks or only observes
+	// is decided by which of Security.RateLimit and Security.RateLimitObserve
+	// is set, so a rate limit is on by being present, not by a mode string.
+	// It is kept because a security.json written by an older version may
+	// carry it, and dropping the field would make that file fail to decode.
 	Mode      string `json:"mode"`
 	PerMinute int    `json:"perMinute"`
 	PerHour   int    `json:"perHour"`
@@ -55,8 +60,12 @@ type Sandbox struct {
 }
 
 type Policy struct {
-	ID    string          `json:"id"`
-	Name  string          `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Mode accepts "whitelist" and "denylist". Anything else, including an
+	// empty string, is read as "denylist", which is the safer of the two:
+	// under a denylist a rule has to match before a call is refused, so an
+	// unrecognized mode cannot silently start allowing everything.
 	Mode  string          `json:"mode"`
 	Rules json.RawMessage `json:"rules"`
 

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 the SolonGate contributors
 
+// Package auditcmd implements the guard's audit subcommand: it records one
+// tool call in the local audit log and appends the decision the guard reached.
+// It runs on every call, so it writes and returns rather than blocking, and
+// it recovers from a panic to exit 0, because an audit failure must not turn
+// into a refusal the agent cannot act on.
 package auditcmd
 
 import (

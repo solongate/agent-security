@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 the SolonGate contributors
 
+// Package shield implements the guard's shield subcommand: it runs a command
+// behind a loopback proxy that redacts secrets from the JSON bodies going out
+// to a model vendor, for a client whose tool calls the guard cannot see. It
+// forwards everything else untouched and keeps no body it has read.
 package shield
 
 import (

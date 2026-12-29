@@ -13,31 +13,77 @@ import (
 	"strings"
 )
 
+// ListConstraints is an allow/deny pair of glob patterns matched
+// case-insensitively against each item (command, filename, or URL). On an
+// ALLOW rule both lists apply: every item must match Allowed (when
+// non-empty) and none may match Denied. On a DENY rule only Denied is
+// consulted: the rule fires when any item matches it, and Allowed is
+// ignored.
 type ListConstraints struct {
+	// Allowed, when non-empty, requires every item to match one pattern.
 	Allowed []string `json:"allowed"`
-	Denied  []string `json:"denied"`
+	// Denied refuses (ALLOW rule) or triggers on (DENY rule) any item
+	// matching one pattern.
+	Denied []string `json:"denied"`
 }
 
+// PathConstraintSet is ListConstraints for filesystem paths, plus an
+// optional root directory. Patterns use path-segment semantics rather
+// than plain globs. The Allowed/Denied interaction matches
+// ListConstraints: both apply on an ALLOW rule, only Denied on a DENY
+// rule.
 type PathConstraintSet struct {
-	Allowed       []string `json:"allowed"`
-	Denied        []string `json:"denied"`
-	RootDirectory string   `json:"rootDirectory"`
+	// Allowed, when non-empty, requires every path to match one pattern.
+	Allowed []string `json:"allowed"`
+	// Denied refuses (ALLOW rule) or triggers on (DENY rule) any path
+	// matching one pattern.
+	Denied []string `json:"denied"`
+	// RootDirectory, when set, requires every path to be the root itself
+	// or beneath it, with no ".." segment.
+	RootDirectory string `json:"rootDirectory"`
 }
 
+// PolicyRule is one rule in a policy.json rule set, as decoded for
+// ConvertRulesToRego and the pure Go fallback evaluator.
 type PolicyRule struct {
-	ID                  string                 `json:"id"`
-	Description         string                 `json:"description"`
-	Effect              string                 `json:"effect"`
-	Priority            float64                `json:"priority"`
-	ToolPattern         string                 `json:"toolPattern"`
-	Permission          interface{}            `json:"permission"`
-	MinimumTrustLevel   string                 `json:"minimumTrustLevel"`
+	// ID identifies the rule in decision output; keep it unique.
+	ID string `json:"id"`
+	// Description is the human-readable reason reported when the rule
+	// matches; a generated summary is used when it is empty.
+	Description string `json:"description"`
+	// Effect is "ALLOW" or "DENY". DENY rules are evaluated before ALLOW
+	// rules regardless of Priority.
+	Effect string `json:"effect"`
+	// Priority orders rules within the same Effect: lower values are
+	// evaluated first.
+	Priority float64 `json:"priority"`
+	// ToolPattern matches the tool name: "" or "*" matches every tool,
+	// a leading or trailing "*" makes it a suffix, prefix, or substring
+	// match, and anything else must match exactly.
+	ToolPattern string `json:"toolPattern"`
+	// Permission is a permission name, or a list of names of which the
+	// call's permission must be one. Omit it to match any permission.
+	Permission interface{} `json:"permission"`
+	// MinimumTrustLevel is "", "UNTRUSTED", "VERIFIED", or "TRUSTED";
+	// the call's trust level must be at least this high.
+	MinimumTrustLevel string `json:"minimumTrustLevel"`
+	// ArgumentConstraints maps an argument name to either an exact value
+	// (or "*" for present) or an operator object using $contains,
+	// $notContains, $startsWith, $endsWith, $in, $notIn, $gt, $lt,
+	// $gte, or $lte.
 	ArgumentConstraints map[string]interface{} `json:"argumentConstraints"`
-	PathConstraints     *PathConstraintSet     `json:"pathConstraints"`
-	CommandConstraints  *ListConstraints       `json:"commandConstraints"`
-	FilenameConstraints *ListConstraints       `json:"filenameConstraints"`
-	URLConstraints      *ListConstraints       `json:"urlConstraints"`
-	Enabled             *bool                  `json:"enabled"`
+	// PathConstraints constrains input.paths; see PathConstraintSet.
+	PathConstraints *PathConstraintSet `json:"pathConstraints"`
+	// CommandConstraints constrains input.commands; see ListConstraints.
+	CommandConstraints *ListConstraints `json:"commandConstraints"`
+	// FilenameConstraints constrains input.filenames; see
+	// ListConstraints.
+	FilenameConstraints *ListConstraints `json:"filenameConstraints"`
+	// URLConstraints constrains input.urls; see ListConstraints.
+	URLConstraints *ListConstraints `json:"urlConstraints"`
+	// Enabled must be explicitly true for the rule to apply; a rule with
+	// no enabled field is off.
+	Enabled *bool `json:"enabled"`
 }
 
 // enabled is the one answer to "does this rule apply?", for both evaluators. A rule with no `enabled`

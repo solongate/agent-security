@@ -90,8 +90,15 @@ var dlpPatterns = []struct {
 	{"PostHog key", regexp.MustCompile(`ph[cs]_[0-9A-Za-z]{40,}`)},
 }
 
+// DLPPatternCount returns how many built-in patterns there are. The built-ins
+// are a fixed list in this file, so the count only changes with a release;
+// callers use it to bound a loop over DLPPatternAt.
 func DLPPatternCount() int { return len(dlpPatterns) }
 
+// DLPPatternNames returns the name of every built-in pattern, in the order
+// they are declared. These are the names a config's Patterns list has to use
+// to turn a pattern on, so a config written with any other spelling enables
+// nothing.
 func DLPPatternNames() []string {
 	out := make([]string, 0, len(dlpPatterns))
 	for _, p := range dlpPatterns {
@@ -100,6 +107,10 @@ func DLPPatternNames() []string {
 	return out
 }
 
+// DLPPatternAt returns the name and compiled expression of the built-in
+// pattern at index i, or "" and nil when i is out of range. It returns nil
+// rather than panicking so a caller walking indices from an untrusted count
+// gets an empty result instead of taking the guard down.
 func DLPPatternAt(i int) (string, *regexp.Regexp) {
 	if i < 0 || i >= len(dlpPatterns) {
 		return "", nil
@@ -107,6 +118,9 @@ func DLPPatternAt(i int) (string, *regexp.Regexp) {
 	return dlpPatterns[i].Name, dlpPatterns[i].Re
 }
 
+// DLPPatternIndex returns the position of the built-in pattern called name,
+// or -1 when no built-in has that name. A custom pattern from a config
+// returns -1 here, since it is not one of the built-ins.
 func DLPPatternIndex(name string) int {
 	for i := range dlpPatterns {
 		if dlpPatterns[i].Name == name {
@@ -116,10 +130,23 @@ func DLPPatternIndex(name string) int {
 	return -1
 }
 
+// RedactedMarker matches the placeholder this package writes in place of a
+// secret, so a later scan of already-redacted text does not report the
+// placeholder itself as a new finding.
 var RedactedMarker = regexp.MustCompile(`\[REDACTED:[^\]]*\]`)
 
+// GlobStarRun matches a run of two or more asterisks, so GlobToRegexp can
+// collapse them to one before translating. Without it, "**" would compile to
+// two consecutive wildcards that match the same text as one, differing only
+// in how greedily they backtrack.
 var GlobStarRun = regexp.MustCompile(`\*{2,}`)
 
+// DLPScan reports the name of the first pattern enabled by cfg that matches
+// text, or "" when none does. It stops at the first hit rather than
+// collecting every match, because a caller deciding whether to block or
+// redact only needs to know that something matched and what to call it.
+// Already-redacted text is stripped of its placeholders first, so redacting
+// twice does not report the first pass's output.
 func DLPScan(text string, cfg *DLPConfig) string {
 	if cfg == nil || text == "" {
 		return ""
@@ -150,6 +177,12 @@ func DLPScan(text string, cfg *DLPConfig) string {
 	return ""
 }
 
+// GlobToRegexp compiles a custom pattern's glob into a case-insensitive
+// expression. Only "*" is a wildcard, matching any run of non-space
+// characters; every other character is quoted and matched literally, so a
+// pattern written by hand cannot accidentally act as a regular expression.
+// An empty or all-whitespace glob is an error rather than a pattern that
+// matches everything.
 func GlobToRegexp(glob string) (*regexp.Regexp, error) {
 	if strings.TrimSpace(glob) == "" {
 		// Empty globs would compile to "(?i)" and match every string (#276).
@@ -405,6 +438,15 @@ func dlpPatternCanMatchAcrossDecodedTokens(re *regexp.Regexp) bool {
 	return strings.Contains(pattern, `\s`) || strings.Contains(pattern, `(?s:`) || strings.Contains(pattern, `\n`)
 }
 
+// DLPScanViews is DLPScan over the several forms a secret can hide in: the
+// text as given, the text with shell quoting characters removed, and the
+// base64 tokens decoded out of either, so a key that was encoded or quoted on
+// its way into a command is still found. It returns the single most important
+// hit rather than the first one, ranked by DLPHitRank, so a real credential
+// outranks a looser pattern that also matched.
+//
+// It costs more than DLPScan because of the decoding, so a caller that has
+// no reason to expect an encoded secret should use DLPScan.
 func DLPScanViews(text string, cfg *DLPConfig) string {
 	if cfg == nil || text == "" {
 		return ""
@@ -488,6 +530,12 @@ func DLPScanViews(text string, cfg *DLPConfig) string {
 	return best
 }
 
+// DLPHitRank orders pattern names by how much a hit on them should count,
+// lowest first, so a caller choosing between several matches reports the
+// most serious one. A built-in pattern ranks by its position in the list,
+// which is ordered from real credentials down to looser shapes. A custom
+// pattern from cfg ranks after every built-in, in the order the config lists
+// them, and a name that matches neither ranks last of all.
 func DLPHitRank(name string, cfg *DLPConfig) int {
 	if i := DLPPatternIndex(name); i >= 0 {
 		return i

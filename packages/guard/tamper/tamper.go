@@ -143,6 +143,12 @@ var (
 	reTamperCdSplit = regexp.MustCompile(`(?i)\b(?:cd|pushd)\s+[^;&|]*(\.claude|\.solongate|\.codex|\.gemini/config|\.config/opencode)\b`)
 )
 
+// NormPath reduces a path to the single form every matcher in this package
+// compares against: backslashes become slashes, the path is cleaned and
+// slash-separated, and the result is lowercased so a case-insensitive
+// filesystem cannot be used to spell a protected path a matcher misses.
+// Comparing the raw strings instead would let `\.CLAUDE` or a doubled
+// separator slip past a protected-path check that names `/.claude`.
 func NormPath(p string) string {
 	p = strings.ReplaceAll(p, `\`, "/")
 	p = filepath.Clean(p)
@@ -278,6 +284,12 @@ func collectStrings(v interface{}, out *[]string) {
 	}
 }
 
+// Check decides whether a tool call touches a resource tamper protection
+// guards: SolonGate's own directory, an agent's configuration, or a hook
+// file. It returns "" when the call is allowed, and a message to show the
+// agent as the reason when it is refused. A relative path named in args is
+// also checked resolved against cwd, so a call that changes directory first
+// cannot reach a protected path by naming it relative to where it lands.
 func Check(toolName string, args map[string]interface{}, cwd ...string) string {
 	tn := strings.ToLower(toolName)
 

@@ -166,6 +166,17 @@ func protectedReason(named, hit string) string {
 	return `Protected path: "` + named + `" is inside "` + hit + `", which cannot be read, written or deleted by an agent`
 }
 
+// SandboxRequired refuses a tool call when the machine is configured to
+// require sandbox confinement and this process cannot be shown to have it.
+// It returns "" when the call is allowed, and a message explaining what to
+// change when it is refused.
+//
+// The two flags from shared.VerifiedInSandbox are read differently on
+// purpose. Not confined and conclusively so means the kernel proved the
+// process is not confined, and the refusal says how to start the agent
+// properly. Inconclusive means the check could not tell, and the refusal
+// says so rather than claiming the agent was not sandboxed, because a
+// machine that cannot be verified is not the same as one that failed.
 func SandboxRequired(sec *shared.Security) string {
 	if sec == nil || !sec.RequireSandbox {
 		return ""

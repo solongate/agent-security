@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 the SolonGate contributors
 
+// Package tokens implements the guard's tokens subcommand: it reads what an
+// agent CLI recorded about its own token usage and reports it, so a session's
+// cost can be shown without the agent's vendor account. It only reads the
+// CLI's own files and never sends anything anywhere.
 package tokens
 
 import (

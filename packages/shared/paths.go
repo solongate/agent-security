@@ -61,6 +61,21 @@ func homeDir() string {
 	return ""
 }
 
+// AgentKey reduces an agent's name to the characters that are safe in the
+// file names it is used to build, such as the per-agent rate limit logs.
+// Anything outside [A-Za-z0-9_-] becomes a single underscore, and a name
+// that reduces to nothing becomes "default".
+//
+// The UTF-16 round trip splits a character outside the Basic Multilingual
+// Plane, such as an emoji, into its two surrogate code units, so each unit
+// is replaced separately and the name grows by one underscore per unit.
+// Ranging over the string's runes instead would give one underscore for the
+// whole character. That difference is not load-bearing for safety, since
+// both forms contain only characters from the safe set, but it is
+// load-bearing for continuity: the key names files that already exist on
+// disk, so changing it would move every agent with such a character to a
+// new rate limit log and reset its counted calls. Keep it unless the file
+// names are being migrated deliberately.
 func AgentKey(agent string) string {
 	var b strings.Builder
 	for _, u := range utf16.Encode([]rune(agent)) {

@@ -12,6 +12,12 @@ import (
 	"github.com/solongate/agent-security/packages/policy"
 )
 
+// RawFields decodes a tool call's arguments into per-field raw JSON, so a
+// field can be read under any of the names the different clients use for it.
+// It never reports an error: an empty message, or one that is not a JSON
+// object, yields an empty map, because a call whose arguments cannot be
+// decoded has no fields to extract a path or a command from and must be
+// treated the same as one that carried none.
 func RawFields(b json.RawMessage) map[string]json.RawMessage {
 	m := map[string]json.RawMessage{}
 	if len(b) == 0 {
@@ -42,11 +48,19 @@ func firstTruthy(f map[string]json.RawMessage, keys []string) (json.RawMessage, 
 	return nil, nil, false
 }
 
+// JsOrRaw returns the raw JSON of the first of keys whose value is truthy in
+// JavaScript terms, or nil when none is. The raw form is returned untouched
+// so a caller that needs the original shape, such as a string or an object,
+// does not have to undo the string conversion JsOrString applies.
 func JsOrRaw(f map[string]json.RawMessage, keys ...string) json.RawMessage {
 	v, _, _ := firstTruthy(f, keys)
 	return v
 }
 
+// JsOrString returns the first of keys whose value is truthy in JavaScript
+// terms, rendered as a string the way JavaScript would render it, or "" when
+// none is. A present but falsy value, such as 0 or false, is skipped rather
+// than returned, so a policy sees the same field a JavaScript client would.
 func JsOrString(f map[string]json.RawMessage, keys ...string) string {
 	_, probe, ok := firstTruthy(f, keys)
 	if !ok {

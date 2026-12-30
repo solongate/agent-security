@@ -6,6 +6,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"testing"
 	"time"
 )
@@ -242,6 +243,34 @@ func TestDriftComparesCurrentAndPreviousWindows(t *testing.T) {
 	}
 	if denied.DeltaPct != nil {
 		t.Error("DeltaPct should be nil when there is nothing in the previous window to divide by")
+	}
+}
+
+// A window too long to express in milliseconds used to wrap to a negative span, so every record
+// fell outside it and both reports came back empty.
+func TestHugeWindowStillCoversRecentRecords(t *testing.T) {
+	newHome(t)
+	writeLogLines(t, `{"ts":"`+tsAgo(time.Hour)+`","tool":"Bash","decision":"DENY","reason":"bad command"}`)
+	s := StatsClient{&Client{}}
+
+	drift, err := s.Drift(context.Background(), math.MaxInt)
+	if err != nil {
+		t.Fatalf("Drift: %v", err)
+	}
+	if drift.TotalCurrent != 1 {
+		t.Errorf("Drift(MaxInt).TotalCurrent = %d, want 1", drift.TotalCurrent)
+	}
+
+	raw, err := s.SecurityInsights(context.Background(), math.MaxInt)
+	if err != nil {
+		t.Fatalf("SecurityInsights: %v", err)
+	}
+	var insights struct{ Scanned int }
+	if err := json.Unmarshal(raw, &insights); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if insights.Scanned != 1 {
+		t.Errorf("SecurityInsights(MaxInt) scanned = %d, want 1", insights.Scanned)
 	}
 }
 

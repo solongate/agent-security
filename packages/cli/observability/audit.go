@@ -93,8 +93,11 @@ func RunAudit(ctx context.Context, c *client.Client, p cliutil.ParsedArgs) (int,
 		return cliutil.UsageErr(`audit --signal: unknown signal "` + p.FlagStr("signal") + `", use dlp|ratelimit`)
 	}
 
-	limit, ok := p.FlagNumOK("limit")
-	if !ok {
+	limit, err := p.FlagCount("limit", client.MaxAuditPage)
+	if err != nil {
+		return cliutil.UsageErr("audit " + err.Error())
+	}
+	if limit == 0 {
 		limit = 30
 	}
 	res, err := c.Audit.List(ctx, client.AuditQuery{

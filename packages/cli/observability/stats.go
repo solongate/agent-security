@@ -98,7 +98,11 @@ func RunStats(ctx context.Context, c *client.Client, p cliutil.ParsedArgs) (int,
 		return 0, nil
 
 	case "drift":
-		d, err := c.Stats.Drift(ctx, p.FlagNum("days"))
+		days, err := p.FlagCount("days", 0)
+		if err != nil {
+			return cliutil.UsageErr("stats drift " + err.Error())
+		}
+		d, err := c.Stats.Drift(ctx, days)
 		if err != nil {
 			return 1, err
 		}

@@ -262,6 +262,55 @@ func TestDisplayWidthWideRune(t *testing.T) {
 	}
 }
 
+func TestDisplayWidthEastAsian(t *testing.T) {
+	cases := []struct {
+		name string
+		s    string
+		want int
+	}{
+		{"Chinese", "日志", 4},
+		{"Japanese kana", "ログ", 4},
+		{"Korean", "로그", 4},
+		{"fullwidth Latin", "ＡＢ", 4},
+		{"halfwidth katakana", "ﾛｸﾞ", 3},
+		{"mixed with ASCII", "a日b", 4},
+		{"narrow character outside the BMP", "𝐀", 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := DisplayWidth(tc.s); got != tc.want {
+				t.Errorf("DisplayWidth(%q) = %d, want %d", tc.s, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTableAlignsEastAsianCells(t *testing.T) {
+	buf := withStderr(t)
+	Table([]string{"PATH", "N"}, [][]string{
+		{"日志", "1"},
+		{"logs", "2"},
+	})
+	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("Table produced %d lines, want 3: %q", len(lines), buf.String())
+	}
+	// 日志 takes four columns, as many as "logs", so neither cell needs padding.
+	if lines[1] != "  日志  1" || lines[2] != "  logs  2" {
+		t.Errorf("rows = %q, %q, want %q, %q", lines[1], lines[2], "  日志  1", "  logs  2")
+	}
+}
+
+func TestTruncateEastAsian(t *testing.T) {
+	got := Truncate("日本語のログ", 5)
+	if w := DisplayWidth(got); w > 5 {
+		t.Errorf("Truncate(..., 5) = %q, display width %d, want <= 5", got, w)
+	}
+	if got != "日本…" {
+		t.Errorf("Truncate(..., 5) = %q, want %q", got, "日本…")
+	}
+}
+
 func TestTable(t *testing.T) {
 	buf := withStderr(t)
 	Table([]string{"Name", "Age"}, [][]string{

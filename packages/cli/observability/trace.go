@@ -118,8 +118,11 @@ func RunTrace(ctx context.Context, c *client.Client, p cliutil.ParsedArgs) (int,
 		return cliutil.UnknownSub("trace", sub, traceUsage())
 	}
 
-	limit := p.FlagNum("limit")
-	if limit <= 0 {
+	limit, err := p.FlagCount("limit", 0)
+	if err != nil {
+		return cliutil.UsageErr("trace " + err.Error())
+	}
+	if limit == 0 {
 		limit = 20
 	}
 

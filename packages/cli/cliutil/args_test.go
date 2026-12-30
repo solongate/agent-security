@@ -111,6 +111,10 @@ func TestFlagNum(t *testing.T) {
 		{"inf rejected", []string{"--n", "Inf"}, "n", 0, false},
 		{"neg inf rejected", []string{"--n", "-Inf"}, "n", 0, false},
 		{"nan rejected", []string{"--n", "NaN"}, "n", 0, false},
+		{"too large for an int rejected", []string{"--n", "1e30"}, "n", 0, false},
+		{"too small for an int rejected", []string{"--n", "-1e30"}, "n", 0, false},
+		{"just past the largest int rejected", []string{"--n", "9223372036854775808"}, "n", 0, false},
+		{"negative int kept", []string{"--n", "-5"}, "n", -5, true},
 		{"absent", nil, "n", 0, false},
 	}
 	for _, tc := range cases {
@@ -122,6 +126,39 @@ func TestFlagNum(t *testing.T) {
 			}
 			if got := p.FlagNum(tc.flag); got != tc.wantN {
 				t.Errorf("FlagNum(%s) = %d, want %d", tc.flag, got, tc.wantN)
+			}
+		})
+	}
+}
+
+func TestFlagCount(t *testing.T) {
+	cases := []struct {
+		name    string
+		argv    []string
+		max     int
+		wantN   int
+		wantErr string
+	}{
+		{"absent", nil, 1000, 0, ""},
+		{"in range", []string{"--n", "50"}, 1000, 50, ""},
+		{"at the maximum", []string{"--n", "1000"}, 1000, 1000, ""},
+		{"above the maximum", []string{"--n", "5000"}, 1000, 0, "--n: must be a number from 1 to 1000, got 5000"},
+		{"too large for an int", []string{"--n", "1e30"}, 1000, 0, "--n: must be a number from 1 to 1000, got 1e30"},
+		{"zero", []string{"--n", "0"}, 1000, 0, "--n: must be a number from 1 to 1000, got 0"},
+		{"not a number", []string{"--n", "abc"}, 1000, 0, "--n: must be a number from 1 to 1000, got abc"},
+		{"no upper bound", []string{"--n", "1000000"}, 0, 1000000, ""},
+		{"negative with no upper bound", []string{"--n", "-5"}, 0, 0, "--n: must be a positive number, got -5"},
+		{"too large for an int with no upper bound", []string{"--n", "1e30"}, 0, 0, "--n: must be a positive number, got 1e30"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			n, err := Parse(tc.argv).FlagCount("n", tc.max)
+			gotErr := ""
+			if err != nil {
+				gotErr = err.Error()
+			}
+			if n != tc.wantN || gotErr != tc.wantErr {
+				t.Errorf("FlagCount(n, %d) = %d, %q, want %d, %q", tc.max, n, gotErr, tc.wantN, tc.wantErr)
 			}
 		})
 	}

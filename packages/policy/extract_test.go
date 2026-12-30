@@ -76,6 +76,28 @@ func TestExtractPathsFromCommands(t *testing.T) {
 	}
 }
 
+func TestExtractPathsKeepsQuotedPathsWhole(t *testing.T) {
+	cases := []struct {
+		name, cmd, want string
+	}{
+		{"single quoted with a space", "cat '/path with spaces/secret.txt'", "/path with spaces/secret.txt"},
+		{"double quoted with a space", `cat "/Users/John Doe/.ssh/id_rsa"`, "/Users/John Doe/.ssh/id_rsa"},
+		{"escaped space", `cat /path\ with\ spaces/secret.txt`, "/path with spaces/secret.txt"},
+		{"quote inside a word", `cat /etc/pass"wd"`, "/etc/passwd"},
+		{"escaped quote inside double quotes", `cat "/tmp/a \"b\"/c"`, `/tmp/a "b"/c`},
+		{"windows path with a space", `type "C:\Program Files\app\config.ini"`, "C:/Program Files/app/config.ini"},
+		{"after an operator", "true && cat '/path with spaces/x'", "/path with spaces/x"},
+		{"script passed to a shell keeps its paths", `bash -c "cat /etc/shadow"`, "/etc/shadow"},
+		{"substitution inside quotes keeps its paths", `echo "$(cat /etc/shadow)"`, "/etc/shadow"},
+	}
+	for _, c := range cases {
+		got := ExtractPaths(args("command", c.cmd), true)
+		if !has(got, c.want) {
+			t.Errorf("%s: %q not extracted from %q, got %q", c.name, c.want, c.cmd, got)
+		}
+	}
+}
+
 func TestExtractPathsCannotFollowShellVariables(t *testing.T) {
 	cmd := `x=/etc; y=shadow; cat "$x/$y"`
 	if got := ExtractPaths(args("command", cmd), true); has(got, "/etc/shadow") {

@@ -298,6 +298,32 @@ func TestExtractPathsFromToolArgs(t *testing.T) {
 	}
 }
 
+func TestEvaluatorsBlockQuotedPathsWithSpaces(t *testing.T) {
+	pol := &shared.Policy{Rules: json.RawMessage(`[
+		{"id":"r1","effect":"DENY","enabled":true,"permission":"EXECUTE","pathConstraints":{"denied":["/path with spaces/**"]}}
+	]`)}
+	rules, ok := ParsePolicyRules(pol.Rules)
+	if !ok {
+		t.Fatal("expected test policy rules to parse")
+	}
+
+	for _, command := range []string{
+		"cat '/path with spaces/secret.txt'",
+		`cat "/path with spaces/secret.txt"`,
+		`cat /path\ with\ spaces/secret.txt`,
+	} {
+		t.Run(command, func(t *testing.T) {
+			toolArgs := args("command", command)
+			if got := EvaluatePolicy(pol, toolArgs, "Bash", "/tmp"); got == "" {
+				t.Error("EvaluatePolicy allowed a command reading a denied path")
+			}
+			if got := FallbackEvaluate(rules, "denylist", toolArgs, "Bash"); got == "" {
+				t.Error("FallbackEvaluate allowed a command reading a denied path")
+			}
+		})
+	}
+}
+
 func TestEvaluatorsBlockCommandsHiddenByHeredocAndArithmeticParsing(t *testing.T) {
 	pol := &shared.Policy{Rules: json.RawMessage(`[
 		{"id":"r1","effect":"DENY","enabled":true,"permission":"EXECUTE","commandConstraints":{"denied":["rm *"]}}

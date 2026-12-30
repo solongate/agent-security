@@ -6,6 +6,7 @@ package policy
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -54,6 +55,33 @@ func TestExpandCommandGlobsEscapesLiteralBrackets(t *testing.T) {
 	want := filepath.ToSlash(filepath.Join(dir, "file[1].txt"))
 	if len(got) != 1 || got[0] != want {
 		t.Errorf("expected only %q to be expanded, got %v", want, got)
+	}
+}
+
+func TestExpandCommandGlobsInQuotedDirectoryWithSpace(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "with space")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"secret.txt", "notes.log"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	slash := filepath.ToSlash(dir)
+	want := slash + "/secret.txt"
+	for _, command := range []string{
+		`cat "` + slash + `/"secr*`,
+		`cat '` + slash + `/secr'*`,
+		`cat ` + strings.ReplaceAll(slash, " ", `\ `) + `/secr*`,
+	} {
+		got := ExpandCommandGlobs(args("command", command), "")
+		if !has(got, want) {
+			t.Errorf("ExpandCommandGlobs(%q) = %v, want it to include %q", command, got, want)
+		}
+		if has(got, slash+"/notes.log") {
+			t.Errorf("ExpandCommandGlobs(%q) expanded a file the glob does not match: %v", command, got)
+		}
 	}
 }
 

@@ -5,6 +5,8 @@ package policy
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -295,6 +297,62 @@ func TestExtractPathsFromToolArgs(t *testing.T) {
 		if got := ExtractPaths(c.args, c.isExec); !sameList(got, c.want) {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+func TestEvaluatorsBlockQuotedPathsWithSpaces(t *testing.T) {
+	pol := &shared.Policy{Rules: json.RawMessage(`[
+		{"id":"r1","effect":"DENY","enabled":true,"permission":"EXECUTE","pathConstraints":{"denied":["/path with spaces/**"]}}
+	]`)}
+	rules, ok := ParsePolicyRules(pol.Rules)
+	if !ok {
+		t.Fatal("expected test policy rules to parse")
+	}
+
+	for _, command := range []string{
+		"cat '/path with spaces/secret.txt'",
+		`cat "/path with spaces/secret.txt"`,
+		`cat /path\ with\ spaces/secret.txt`,
+	} {
+		t.Run(command, func(t *testing.T) {
+			toolArgs := args("command", command)
+			if got := EvaluatePolicy(pol, toolArgs, "Bash", "/tmp"); got == "" {
+				t.Error("EvaluatePolicy allowed a command reading a denied path")
+			}
+			if got := FallbackEvaluate(rules, "denylist", toolArgs, "Bash"); got == "" {
+				t.Error("FallbackEvaluate allowed a command reading a denied path")
+			}
+		})
+	}
+}
+
+// The glob expander split commands the same quote-blind way, so a wildcard into a quoted
+// directory with a space never resolved to the files a filename rule protects.
+func TestEvaluatePolicyBlocksGlobsIntoQuotedDirectoriesWithSpaces(t *testing.T) {
+	root := filepath.ToSlash(t.TempDir())
+	for _, d := range []string{"with space", "nospace"} {
+		if err := os.Mkdir(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, d, "secret.txt"), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pol := &shared.Policy{Rules: json.RawMessage(`[
+		{"id":"r1","effect":"DENY","enabled":true,"permission":"EXECUTE","pathConstraints":{"denied":["**/secret.txt"]}}
+	]`)}
+
+	for _, command := range []string{
+		"cat " + root + "/nospace/secr*",
+		`cat "` + root + `/with space/"secr*`,
+		`cat '` + root + `/with space/secr'*`,
+		"cat " + root + `/with\ space/secr*`,
+	} {
+		t.Run(command, func(t *testing.T) {
+			if got := EvaluatePolicy(pol, args("command", command), "Bash", root); got == "" {
+				t.Error("EvaluatePolicy allowed a glob that resolves to a denied file")
+			}
+		})
 	}
 }
 

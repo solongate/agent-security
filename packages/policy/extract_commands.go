@@ -533,12 +533,74 @@ func ExtractPaths(args map[string]interface{}, isExec bool) []string {
 			continue
 		}
 		if isExec && reHasSpace.MatchString(s) {
+			// The plain split cuts a quoted path with a space into fragments, so the
+			// shell word is added as well. The fragments stay: they are what a rule
+			// sees in text like bash -c "cat /etc/shadow", where the quoted span is a
+			// script rather than a path.
+			split := map[string]bool{}
 			for _, tok := range rePathTokSplit.Split(s, -1) {
+				split[tok] = true
 				add(tok)
+			}
+			for _, word := range shellPathWords(s) {
+				if !split[word] {
+					add(word)
+				}
 			}
 			continue
 		}
 		add(s)
 	}
 	return paths
+}
+
+// shellPathWords splits exec text into words the way a shell reads them: quotes
+// are removed but keep their contents inside the word, and a backslash escapes a
+// space. Other backslashes are kept, so a Windows path is unchanged. An
+// unterminated quote runs to the end of the text.
+func shellPathWords(s string) []string {
+	var words []string
+	var cur strings.Builder
+	inWord := false
+	flush := func() {
+		if inWord {
+			words = append(words, cur.String())
+		}
+		cur.Reset()
+		inWord = false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '\'':
+			inWord = true
+			end := strings.IndexByte(s[i+1:], '\'')
+			if end < 0 {
+				cur.WriteString(s[i+1:])
+				i = len(s)
+				continue
+			}
+			cur.WriteString(s[i+1 : i+1+end])
+			i += end + 1
+		case c == '"':
+			inWord = true
+			for i++; i < len(s) && s[i] != '"'; i++ {
+				if s[i] == '\\' && i+1 < len(s) && strings.IndexByte("\"\\$`", s[i+1]) >= 0 {
+					i++
+				}
+				cur.WriteByte(s[i])
+			}
+		case c == '\\' && i+1 < len(s) && (s[i+1] == ' ' || s[i+1] == '\t'):
+			inWord = true
+			cur.WriteByte(s[i+1])
+			i++
+		case strings.IndexByte(" \t\r\n;|&><()`", c) >= 0:
+			flush()
+		default:
+			inWord = true
+			cur.WriteByte(c)
+		}
+	}
+	flush()
+	return words
 }

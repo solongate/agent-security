@@ -4,6 +4,7 @@
 package cliutil
 
 import (
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -76,6 +77,25 @@ func (p ParsedArgs) FlagNumOK(name string) (int, bool) {
 		return 0, false
 	}
 	return int(n), true
+}
+
+// FlagCount reads a flag that counts something, such as a row limit or a number of days. It
+// returns 0 and no error when the flag is not given, so the caller applies its own default, and
+// an error naming the flag when the value is not a number from 1 to max (max <= 0: no upper
+// bound), so a bad value is reported instead of silently replaced.
+func (p ParsedArgs) FlagCount(name string, max int) (int, error) {
+	s := p.FlagStr(name)
+	if s == "" {
+		return 0, nil
+	}
+	n, ok := p.FlagNumOK(name)
+	switch {
+	case max > 0 && (!ok || n < 1 || n > max):
+		return 0, fmt.Errorf("--%s: must be a number from 1 to %d, got %s", name, max, s)
+	case !ok || n < 1:
+		return 0, fmt.Errorf("--%s: must be a positive number, got %s", name, s)
+	}
+	return n, nil
 }
 
 func (p ParsedArgs) FlagBool(name string) bool {

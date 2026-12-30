@@ -294,6 +294,9 @@ func TestRunAuditRejectsUnknownValues(t *testing.T) {
 		{[]string{"--signal", "secrets"}, `audit --signal: unknown signal "secrets", use dlp|ratelimit`},
 		{[]string{"whitelistt", "1"}, "Unknown audit subcommand: "},
 		{[]string{"list"}, "Unknown audit subcommand: "},
+		{[]string{"--limit", "1e30"}, "audit --limit: must be a number from 1 to 1000, got 1e30"},
+		{[]string{"--limit", "5000"}, "audit --limit: must be a number from 1 to 1000, got 5000"},
+		{[]string{"--limit", "-3"}, "audit --limit: must be a number from 1 to 1000, got -3"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			newHome(t)

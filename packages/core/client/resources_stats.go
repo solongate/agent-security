@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -18,6 +19,16 @@ const (
 	msHour = int64(3_600_000)
 	msDay  = int64(86_400_000)
 )
+
+// windowSpan is a window of days in milliseconds. Drift also looks at the window before it, so
+// the span is capped where twice it would overflow an int64; a window that long covers the
+// whole log anyway, so the cap changes no result.
+func windowSpan(days int) int64 {
+	if int64(days) > math.MaxInt64/(2*msDay) {
+		return math.MaxInt64 / 2
+	}
+	return int64(days) * msDay
+}
 
 // The only periods and granularities Timeseries accepts. An empty value means
 // the default, the same as 24h or 1h. A span of 0 means the whole log.
@@ -137,7 +148,7 @@ func (s StatsClient) Drift(ctx context.Context, days int) (Drift, error) {
 	if days < 1 {
 		days = 7
 	}
-	span := int64(days) * msDay
+	span := windowSpan(days)
 	now := time.Now().UnixMilli()
 
 	type agg struct {
@@ -233,7 +244,7 @@ func (s StatsClient) SecurityInsights(ctx context.Context, days int) (json.RawMe
 	if days < 1 {
 		days = 7
 	}
-	span := int64(days) * msDay
+	span := windowSpan(days)
 	now := time.Now().UnixMilli()
 	st, err := readStore()
 	if err != nil {

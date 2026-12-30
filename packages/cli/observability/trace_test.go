@@ -179,6 +179,27 @@ func TestRunTraceUnknownSub(t *testing.T) {
 	}
 }
 
+// A bad --limit used to fall back to 20 without a word, so a typo looked like a short trace.
+func TestRunTraceRejectsBadLimit(t *testing.T) {
+	for _, limit := range []string{"0", "-5", "abc", "1e30"} {
+		t.Run(limit, func(t *testing.T) {
+			newHome(t)
+			c := client.New()
+			var code int
+			var err error
+			out := captureFD(t, 2, func() {
+				code, err = RunTrace(context.Background(), c, cliutil.Parse([]string{"--limit", limit}))
+			})
+			if code != 1 || err != nil {
+				t.Fatalf("RunTrace(--limit %s) = (%d, %v), want (1, nil)", limit, code, err)
+			}
+			if want := "trace --limit: must be a positive number, got " + limit; !strings.Contains(out, want) {
+				t.Errorf("output does not say %q:\n%s", want, out)
+			}
+		})
+	}
+}
+
 func TestRunTraceNoRingsAtAll(t *testing.T) {
 	newHome(t)
 	c := client.New()

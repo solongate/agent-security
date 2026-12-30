@@ -36,6 +36,26 @@ func TestRunStatsHelp(t *testing.T) {
 	}
 }
 
+func TestRunStatsDriftRejectsBadDays(t *testing.T) {
+	for _, days := range []string{"0", "-7", "abc", "1e30"} {
+		t.Run(days, func(t *testing.T) {
+			newHome(t)
+			c := client.New()
+			var code int
+			var err error
+			out := captureFD(t, 2, func() {
+				code, err = RunStats(context.Background(), c, cliutil.Parse([]string{"drift", "--days", days}))
+			})
+			if code != 1 || err != nil {
+				t.Fatalf("RunStats(drift --days %s) = (%d, %v), want (1, nil)", days, code, err)
+			}
+			if want := "stats drift --days: must be a positive number, got " + days; !strings.Contains(out, want) {
+				t.Errorf("output does not say %q:\n%s", want, out)
+			}
+		})
+	}
+}
+
 func TestRunStatsOverviewEmpty(t *testing.T) {
 	cases := []struct {
 		name string

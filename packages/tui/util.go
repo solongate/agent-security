@@ -5,9 +5,17 @@ package tui
 
 import (
 	"strings"
+	"sync/atomic"
 
 	"github.com/charmbracelet/lipgloss"
 )
+
+var tokenCounter atomic.Int64
+
+// NextToken returns a monotonically increasing positive token for tagging async TUI responses.
+func NextToken() int {
+	return int(tokenCounter.Add(1))
+}
 
 var SpinFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 

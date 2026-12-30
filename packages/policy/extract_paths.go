@@ -33,51 +33,77 @@ func ExpandCommandGlobs(args map[string]interface{}, cwd string) []string {
 			base = wd
 		}
 	}
-	for _, cmd := range ExtractCommands(args) {
-		for _, tok := range GlobTokenSplit.Split(cmd, -1) {
-			if tok == "" || strings.HasPrefix(tok, "-") || !GlobChars.MatchString(tok) || HTTPPrefix.MatchString(tok) {
-				continue
-			}
-			g := tok
-			if strings.HasPrefix(g, "~") {
-				home, err := os.UserHomeDir()
-				if err != nil {
-					continue
-				}
-				g = home + g[1:]
-			}
-
-			abs := g
-			if !filepath.IsAbs(abs) {
-				abs = filepath.Join(base, g)
-			}
-			abs = filepath.ToSlash(filepath.Clean(abs))
-			dir := filepath.ToSlash(filepath.Dir(abs))
-			b := filepath.Base(abs)
-			if !GlobChars.MatchString(b) {
-				continue
-			}
-
-			pattern := GlobStarRun.ReplaceAllString(b, "*")
-			pattern = GlobEscape.ReplaceAllString(pattern, `\${0}`)
-			pattern = strings.ReplaceAll(pattern, "*", "[^/]*")
-			pattern = strings.ReplaceAll(pattern, "?", "[^/]")
-			re, err := regexp.Compile("^" + pattern + "$")
+	for _, tok := range globTokens(args) {
+		if tok == "" || strings.HasPrefix(tok, "-") || !GlobChars.MatchString(tok) || HTTPPrefix.MatchString(tok) {
+			continue
+		}
+		g := tok
+		if strings.HasPrefix(g, "~") {
+			home, err := os.UserHomeDir()
 			if err != nil {
 				continue
 			}
-			entries, err := os.ReadDir(dir)
-			if err != nil {
-				continue
-			}
-			for _, e := range entries {
-				if re.MatchString(e.Name()) {
-					out = append(out, filepath.ToSlash(filepath.Join(dir, e.Name())))
-				}
+			g = home + g[1:]
+		}
+
+		abs := g
+		if !filepath.IsAbs(abs) {
+			abs = filepath.Join(base, g)
+		}
+		abs = filepath.ToSlash(filepath.Clean(abs))
+		dir := filepath.ToSlash(filepath.Dir(abs))
+		b := filepath.Base(abs)
+		if !GlobChars.MatchString(b) {
+			continue
+		}
+
+		pattern := GlobStarRun.ReplaceAllString(b, "*")
+		pattern = GlobEscape.ReplaceAllString(pattern, `\${0}`)
+		pattern = strings.ReplaceAll(pattern, "*", "[^/]*")
+		pattern = strings.ReplaceAll(pattern, "?", "[^/]")
+		re, err := regexp.Compile("^" + pattern + "$")
+		if err != nil {
+			continue
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if re.MatchString(e.Name()) {
+				out = append(out, filepath.ToSlash(filepath.Join(dir, e.Name())))
 			}
 		}
 	}
 	return out
+}
+
+// globTokens is every word of the commands in args that may hold a glob. The normalised
+// commands have their quotes stripped, so a quoted directory with a space reaches the split
+// already cut in two; the raw commands are read as shell words as well, as ExtractPaths does,
+// to keep it whole. The split tokens stay: in bash -c "ls /etc/*" the quoted span is a script.
+func globTokens(args map[string]interface{}) []string {
+	var toks []string
+	seen := map[string]bool{}
+	add := func(t string) {
+		if !seen[t] {
+			seen[t] = true
+			toks = append(toks, t)
+		}
+	}
+	for _, cmd := range ExtractCommands(args) {
+		for _, t := range GlobTokenSplit.Split(cmd, -1) {
+			add(t)
+		}
+	}
+	for _, k := range SortedKeys(args) {
+		if s, ok := args[k].(string); ok && commandFields[strings.ToLower(k)] {
+			for _, w := range shellPathWords(s) {
+				add(w)
+			}
+		}
+	}
+	return toks
 }
 
 type refFile struct {

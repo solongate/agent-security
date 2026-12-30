@@ -30,7 +30,8 @@ go_bin() {
 	done
 	cache="$HOME/go/pkg/mod/golang.org"
 	if [ -d "$cache" ]; then
-		found=$(find "$cache" -maxdepth 1 -type d -name 'toolchain@*' 2>/dev/null | sort -r | while read -r d; do
+		# Version sort so go1.10+ ranks above go1.9; reverse for newest first.
+		found=$(find "$cache" -maxdepth 1 -type d -name 'toolchain@*' 2>/dev/null | sort -Vr | while read -r d; do
 			if [ -x "$d/bin/go" ]; then
 				printf '%s\n' "$d/bin/go"
 				break

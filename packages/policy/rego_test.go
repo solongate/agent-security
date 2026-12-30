@@ -160,3 +160,20 @@ func TestJSTruthyMatchesJavaScript(t *testing.T) {
 		}
 	}
 }
+
+func TestJSToStringRendersObjectsAsJSON(t *testing.T) {
+	obj := map[string]interface{}{
+		"b": "x",
+		"a": float64(1),
+	}
+	want := `{"a":1,"b":"x"}`
+	if got := JSToString(obj); got != want {
+		t.Errorf("JSToString = %q, want %q", got, want)
+	}
+
+	html := map[string]interface{}{"q": "<a>&b"}
+	wantHTML := `{"q":"<a>&b"}`
+	if got := JSToString(html); got != wantHTML {
+		t.Errorf("JSToString = %q, want %q", got, wantHTML)
+	}
+}

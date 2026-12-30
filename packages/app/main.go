@@ -67,8 +67,11 @@ func run(args []string) int {
 		sub = args[0]
 	}
 	switch sub {
+	// arrange is an intentionally hidden internal command that copies the
+	// shipped Go binaries (solongate, solongate-guard) into ~/.solongate/bin
+	// without requiring a human terminal or running another subcommand.
 	case "arrange":
-		install.InstallGoBinaries()
+		installGoBinaries()
 		return 0
 	case "--help", "-h", "help":
 		printHelp()
@@ -166,6 +169,8 @@ type command struct {
 	run     func(args []string) int
 }
 
+// table lists the user-facing subcommands dispatched after the early-exit
+// cases in run() (arrange, help, version).
 func table() []command {
 	return []command{
 		{"tui", "open the terminal UI (policies, audit, settings)",
@@ -239,22 +244,14 @@ func printHelp() {
 	const w = 46
 	head := func(t string) { fmt.Printf("\n  %s%s%s\n", term.Bold, t, term.Reset) }
 
-	cmd := func(syntax string, desc ...string) {
-		d := ""
-		if len(desc) > 0 {
-			d = desc[0]
-		}
-		if d == "" {
-			fmt.Printf("    %s%s%s\n", term.Cyan, syntax, term.Reset)
-			return
-		}
+	cmd := func(syntax, desc string) {
 		if len(syntax) <= w {
 			fmt.Printf("    %s%s%s%s%s%s%s\n",
-				term.Cyan, syntax, term.Reset, strings.Repeat(" ", w-len(syntax)), term.Dim, d, term.Reset)
+				term.Cyan, syntax, term.Reset, strings.Repeat(" ", w-len(syntax)), term.Dim, desc, term.Reset)
 			return
 		}
 		fmt.Printf("    %s%s%s\n", term.Cyan, syntax, term.Reset)
-		fmt.Printf("    %s%s%s%s\n", strings.Repeat(" ", w), term.Dim, d, term.Reset)
+		fmt.Printf("    %s%s%s%s\n", strings.Repeat(" ", w), term.Dim, desc, term.Reset)
 	}
 
 	fmt.Println("")

@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/solongate/agent-security/packages/core/install"
 )
 
 func captureStdout(t *testing.T, f func()) string {
@@ -297,4 +299,70 @@ func TestSubcommandTablesAreConsistent(t *testing.T) {
 			t.Errorf("%q is a guard runner but has no entry in the command table", sub)
 		}
 	}
+}
+
+// hasFlag matches an exact flag or a flag=value prefix, so a flag that is only
+// a prefix of another flag name must not relax assertHumanTerminal's stdout gate.
+func TestHasFlag(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		flag string
+		want bool
+	}{
+		{name: "exact match", args: []string{"--json"}, flag: "--json", want: true},
+		{name: "exact match after subcommand", args: []string{"status", "--verbose", "--json"}, flag: "--json", want: true},
+		{name: "flag=true match", args: []string{"--json=true"}, flag: "--json", want: true},
+		{name: "flag=false match", args: []string{"--json=false"}, flag: "--json", want: true},
+		{name: "flag=empty value match", args: []string{"--json="}, flag: "--json", want: true},
+		{name: "flag=value after args", args: []string{"status", "--json=true", "--quiet"}, flag: "--json", want: true},
+		{name: "prefix of another flag", args: []string{"--json-pretty"}, flag: "--json", want: false},
+		{name: "prefix of another flag with value", args: []string{"--json-pretty=true"}, flag: "--json", want: false},
+		{name: "no match", args: []string{"status", "--verbose"}, flag: "--json", want: false},
+		{name: "empty args", args: []string{}, flag: "--json", want: false},
+		{name: "nil args", args: nil, flag: "--json", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := hasFlag(tc.args, tc.flag); got != tc.want {
+				t.Errorf("hasFlag(%q, %q) = %v, want %v", tc.args, tc.flag, got, tc.want)
+			}
+		})
+	}
+}
+
+// arrange is an intentionally hidden internal command dispatched early in
+// run() before the human-only terminal gate and subcommand table lookup.
+func TestRunArrange(t *testing.T) {
+	t.Run("invokes installGoBinaries and returns 0", func(t *testing.T) {
+		orig := installGoBinaries
+		t.Cleanup(func() { installGoBinaries = orig })
+
+		calls := 0
+		installGoBinaries = func() []string {
+			calls++
+			return nil
+		}
+
+		if code := run([]string{"arrange"}); code != 0 {
+			t.Errorf("run([arrange]) = %d, want 0", code)
+		}
+		if calls != 1 {
+			t.Errorf("installGoBinaries called %d times, want 1", calls)
+		}
+	})
+
+	t.Run("creates bin dir in HOME", func(t *testing.T) {
+		t.Setenv("HOME", t.TempDir())
+
+		if code := run([]string{"arrange"}); code != 0 {
+			t.Fatalf("run([arrange]) = %d, want 0", code)
+		}
+		info, err := os.Stat(install.BinDir())
+		if err != nil {
+			t.Fatalf("BinDir() was not created by run([arrange]): %v", err)
+		}
+		if !info.IsDir() {
+			t.Errorf("BinDir() exists at %q but is not a directory", install.BinDir())
+		}
+	})
 }

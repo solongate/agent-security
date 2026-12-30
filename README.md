@@ -104,6 +104,15 @@ and the agent says so rather than quietly working around it.
 | **Protected paths** | A path the OS itself refuses the agent, rather than a rule matched against the words in a tool call. |
 | **Sandbox** | The agent's whole root is a new, minimal filesystem holding only the project; everything else is not refused, it is not there. |
 
+For execution tools, policy inspection also reads statically named scripts invoked
+through recognized interpreters, including absolute and relative interpreter paths,
+`source`, and `.`. Shell syntax identifies command positions so ordinary arguments,
+comments, and quoted command-like text do not consume the scan budget. Common
+execution wrappers such as `env`, `sudo`, and `command` are recognized with known
+options. Inspection reads at most three regular files of up to 64 KiB each; missing
+or oversized files are skipped. Dynamic words, unsupported wrapper options, and
+unparseable shell syntax are outside this static referenced-file inspection.
+
 ## The CLI
 
 ```
@@ -211,6 +220,16 @@ have made it this far.
     </tr>
     <tr>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/Pybsama"><img src="https://avatars.githubusercontent.com/u/294532706?v=4?s=100" width="100px;" alt="sama Pyb"/><br /><sub><b>sama Pyb</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=Pybsama" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/felipe1fan"><img src="https://avatars.githubusercontent.com/u/160325413?v=4?s=100" width="100px;" alt="Felipe"/><br /><sub><b>Felipe</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=felipe1fan" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/Manoj7ar"><img src="https://avatars.githubusercontent.com/u/86283161?v=4?s=100" width="100px;" alt="Manoj Kumar"/><br /><sub><b>Manoj Kumar</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=Manoj7ar" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/NginxL"><img src="https://avatars.githubusercontent.com/u/8777777?v=4?s=100" width="100px;" alt="NginxL"/><br /><sub><b>NginxL</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=NginxL" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/quatrecentdouze"><img src="https://avatars.githubusercontent.com/u/157900357?v=4?s=100" width="100px;" alt="tlmreact"/><br /><sub><b>tlmreact</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=quatrecentdouze" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/chosen-141"><img src="https://avatars.githubusercontent.com/u/360214424?v=4?s=100" width="100px;" alt="Napoleon"/><br /><sub><b>Napoleon</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=chosen-141" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/hungchenhsu"><img src="https://avatars.githubusercontent.com/u/62156890?v=4?s=100" width="100px;" alt="Hung-Chen Hsu"/><br /><sub><b>Hung-Chen Hsu</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=hungchenhsu" title="Code">💻</a></td>
+    </tr>
+    <tr>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/Dev-Linn"><img src="https://avatars.githubusercontent.com/u/127112542?v=4?s=100" width="100px;" alt="Lincoln costa Silva - Linn"/><br /><sub><b>Lincoln costa Silva - Linn</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=Dev-Linn" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/AbhijitK20"><img src="https://avatars.githubusercontent.com/u/216654209?v=4?s=100" width="100px;" alt="Abhijit chandrakant kapure"/><br /><sub><b>Abhijit chandrakant kapure</b></sub></a><br /><a href="https://github.com/solongate/agent-security/commits?author=AbhijitK20" title="Documentation">📖</a></td>
     </tr>
   </tbody>
 </table>

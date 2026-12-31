@@ -171,7 +171,45 @@ var (
 	reShellQuoteChars = regexp.MustCompile("[`'\"\\\\]")
 
 	reB64Token = regexp.MustCompile(`[A-Za-z0-9+/]{12,}={0,2}`)
+
+	// URL-safe base64 (RFC 4648 section 5) uses '-' and '_' where the
+	// standard alphabet uses '+' and '/'. The standard scan splits such a
+	// token at each '-' or '_'. The byte encoded there is dropped, so a match
+	// that spans it is missed, and when the split falls mid-quartet (which
+	// non-ASCII input causes) the rest decodes to noise. Tokens without '-'
+	// or '_' are left to the standard scan.
+	reB64URLToken = regexp.MustCompile(`[A-Za-z0-9_-]{12,}={0,2}`)
 )
+
+// dlpB64Alphabets lists the base64 alphabets DLP decodes, in scan order.
+// The standard pass decodes each token from its own start, so it keeps
+// finding a standard token glued to a '-' or '_'. The URL-safe pass also
+// decodes from the next three characters: '-' and '_' are common in plain
+// text, so a URL-safe token glued to a prefix such as "x_" or "secret-" is
+// matched together with that prefix and would otherwise decode out of
+// alignment.
+var dlpB64Alphabets = []struct {
+	re       *regexp.Regexp
+	enc      *base64.Encoding
+	needsAny string
+	shifts   int
+}{
+	{reB64Token, base64.RawStdEncoding, "", 1},
+	{reB64URLToken, base64.RawURLEncoding, "-_", 4},
+}
+
+// dlpB64Decodings returns the printable decodings of tok for one alphabet,
+// one per starting offset the alphabet allows.
+func dlpB64Decodings(tok string, enc *base64.Encoding, shifts int) [][]byte {
+	var out [][]byte
+	for shift := 0; shift < shifts && len(tok)-shift >= 12; shift++ {
+		decoded := dlpB64DecodeWith(tok[shift:], enc)
+		if len(decoded) > 0 && hasPrintableRun(decoded, 8) {
+			out = append(out, decoded)
+		}
+	}
+	return out
+}
 
 const (
 	dlpPEMSeekBegin = iota
@@ -314,16 +352,33 @@ func (m *dlpPEMMatcher) feed(data []byte) bool {
 }
 
 func dlpB64Decode(tok string) []byte {
+	return dlpB64DecodeWith(tok, base64.RawStdEncoding)
+}
+
+func dlpB64DecodeWith(tok string, enc *base64.Encoding) []byte {
 	s := strings.TrimRight(tok, "=")
 
 	if len(s)%4 == 1 {
 		s = s[:len(s)-1]
 	}
-	b, err := base64.RawStdEncoding.DecodeString(s)
+	b, err := enc.DecodeString(s)
 	if err != nil {
 		return nil
 	}
 	return b
+}
+
+func longestPrintableRun(b []byte) int {
+	longest, run := 0, 0
+	for _, c := range b {
+		if c >= 0x20 && c <= 0x7e {
+			run++
+			longest = max(longest, run)
+			continue
+		}
+		run = 0
+	}
+	return longest
 }
 
 func hasPrintableRun(b []byte, n int) bool {
@@ -342,9 +397,16 @@ func hasPrintableRun(b []byte, n int) bool {
 }
 
 // decodedBase64Reader streams printable decoded tokens as a newline-separated
-// view, retaining at most one decoded token at a time.
+// view, retaining at most one decoded token at a time. Each token appears
+// once, so adjacent tokens stay adjacent and a pattern can match across them.
+// By default every token is decoded from its own start. With bestShift, a
+// token is decoded from the offset its alphabet allows that gives the longest
+// printable run, which puts each token on its own alignment when a prefix is
+// glued to some tokens and not others.
 type decodedBase64Reader struct {
 	sources         []string
+	bestShift       bool
+	alphabet        int
 	source          int
 	offset          int
 	current         []byte
@@ -352,14 +414,21 @@ type decodedBase64Reader struct {
 }
 
 func (r *decodedBase64Reader) nextToken() []byte {
-	for r.source < len(r.sources) {
+	for r.alphabet < len(dlpB64Alphabets) {
+		if r.source >= len(r.sources) {
+			r.alphabet++
+			r.source = 0
+			r.offset = 0
+			continue
+		}
+		alphabet := dlpB64Alphabets[r.alphabet]
 		src := r.sources[r.source]
 		if r.offset >= len(src) {
 			r.source++
 			r.offset = 0
 			continue
 		}
-		loc := reB64Token.FindStringIndex(src[r.offset:])
+		loc := alphabet.re.FindStringIndex(src[r.offset:])
 		if loc == nil {
 			r.source++
 			r.offset = 0
@@ -367,12 +436,37 @@ func (r *decodedBase64Reader) nextToken() []byte {
 		}
 		start, end := r.offset+loc[0], r.offset+loc[1]
 		r.offset = end
-		decoded := dlpB64Decode(src[start:end])
-		if len(decoded) > 0 && hasPrintableRun(decoded, 8) {
-			return decoded
+		tok := src[start:end]
+		if alphabet.needsAny != "" && !strings.ContainsAny(tok, alphabet.needsAny) {
+			continue
+		}
+		shifts := 1
+		if r.bestShift {
+			shifts = alphabet.shifts
+		}
+		var best []byte
+		bestRun := 7
+		for shift := 0; shift < shifts && len(tok)-shift >= 12; shift++ {
+			decoded := dlpB64DecodeWith(tok[shift:], alphabet.enc)
+			if run := longestPrintableRun(decoded); run > bestRun {
+				best, bestRun = decoded, run
+			}
+		}
+		if best != nil {
+			return best
 		}
 	}
 	return nil
+}
+
+// dlpMatchDecodedViews runs re over the view that decodes each token from its
+// own start, then over the view that decodes each token from its most
+// printable offset.
+func dlpMatchDecodedViews(re *regexp.Regexp, sources []string) bool {
+	if re.MatchReader(bufio.NewReader(&decodedBase64Reader{sources: sources})) {
+		return true
+	}
+	return re.MatchReader(bufio.NewReader(&decodedBase64Reader{sources: sources, bestShift: true}))
 }
 
 func (r *decodedBase64Reader) Read(p []byte) (int, error) {
@@ -435,7 +529,7 @@ func DLPScanViews(text string, cfg *DLPConfig) string {
 		if err != nil {
 			continue
 		}
-		if re.MatchReader(bufio.NewReader(&decodedBase64Reader{sources: customSources})) {
+		if dlpMatchDecodedViews(re, customSources) {
 			name := c.Name
 			if name == "" {
 				name = "custom pattern"
@@ -451,26 +545,31 @@ func DLPScanViews(text string, cfg *DLPConfig) string {
 		if !enabled[pattern.Name] || !dlpPatternCanMatchAcrossDecodedTokens(pattern.Re) {
 			continue
 		}
-		if pattern.Re.MatchReader(bufio.NewReader(&decodedBase64Reader{sources: customSources})) {
+		if dlpMatchDecodedViews(pattern.Re, customSources) {
 			consider(pattern.Name)
 		}
 	}
 
 	pemMatcher := newDLPPEMMatcher()
 	scanBase64 := func(src string) {
-		for offset := 0; offset < len(src); {
-			loc := reB64Token.FindStringIndex(src[offset:])
-			if loc == nil {
-				break
+		for _, alphabet := range dlpB64Alphabets {
+			for offset := 0; offset < len(src); {
+				loc := alphabet.re.FindStringIndex(src[offset:])
+				if loc == nil {
+					break
+				}
+				start, end := offset+loc[0], offset+loc[1]
+				offset = end
+				tok := src[start:end]
+				if alphabet.needsAny != "" && !strings.ContainsAny(tok, alphabet.needsAny) {
+					continue
+				}
+				for _, decoded := range dlpB64Decodings(tok, alphabet.enc, alphabet.shifts) {
+					consider(DLPScan(string(decoded), cfg))
+					pemMatcher.feed(decoded)
+					pemMatcher.feed([]byte{'\n'})
+				}
 			}
-			start, end := offset+loc[0], offset+loc[1]
-			decoded := dlpB64Decode(src[start:end])
-			if len(decoded) > 0 && hasPrintableRun(decoded, 8) {
-				consider(DLPScan(string(decoded), cfg))
-				pemMatcher.feed(decoded)
-				pemMatcher.feed([]byte{'\n'})
-			}
-			offset = end
 		}
 	}
 	scanBase64(text)

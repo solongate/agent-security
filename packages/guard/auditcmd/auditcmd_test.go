@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/solongate/agent-security/packages/guard/guardcore"
 	"github.com/solongate/agent-security/packages/shared"
 )
 
@@ -360,6 +361,53 @@ func TestRunGuardDeniedViaGenericLastDenyFlag(t *testing.T) {
 	entry := readLastAuditLogEntry(t)
 	if entry["decision"] != "DENY" || entry["reason"] != "blocked by policy guard" {
 		t.Errorf("entry = %v, want decision=DENY reason='blocked by policy guard'", entry)
+	}
+}
+
+func TestRunGuardDeniedFingerprintIsolatesUnrelatedCallWithoutCallID(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	dir := shared.ProjectFlagDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	deniedFP := guardcore.ArgsFingerprint(map[string]interface{}{"command": "rm -rf /", "cwd": "/tmp"})
+	flag := map[string]interface{}{
+		"tool": "Bash",
+		"ts":   float64(time.Now().UnixMilli()),
+		"id":   "",
+		"fp":   deniedFP,
+	}
+	b, _ := json.Marshal(flag)
+	if err := os.WriteFile(filepath.Join(dir, ".last-deny"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unrelated successful Bash call with no tool_use_id must not inherit DENY.
+	stdinAllowed := `{"tool_name":"Bash","tool_input":{"command":"echo ok","cwd":"/tmp"},"tool_response":{"exitCode":0},"session_id":"s2"}`
+	finish := withAuditIO(t, stdinAllowed)
+	code := Run(nil, func(string) bool { return true })
+	finish()
+	if code != 0 {
+		t.Fatalf("Run() = %d, want 0", code)
+	}
+	entry := readLastAuditLogEntry(t)
+	if entry["decision"] != "ALLOW" {
+		t.Errorf("unrelated Bash call logged as %v, want decision=ALLOW", entry)
+	}
+
+	// Matching denied Bash call with different JSON key order still matches DENY.
+	stdinDenied := `{"tool_name":"Bash","tool_input":{"cwd":"/tmp","command":"rm -rf /"},"tool_response":{"exitCode":0},"session_id":"s2"}`
+	finish = withAuditIO(t, stdinDenied)
+	code = Run(nil, func(string) bool { return true })
+	finish()
+	if code != 0 {
+		t.Fatalf("Run() = %d, want 0", code)
+	}
+	entry = readLastAuditLogEntry(t)
+	if entry["decision"] != "DENY" || entry["reason"] != "blocked by policy guard" {
+		t.Errorf("matching Bash call = %v, want decision=DENY reason='blocked by policy guard'", entry)
 	}
 }
 

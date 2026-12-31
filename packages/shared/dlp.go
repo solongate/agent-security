@@ -4,8 +4,10 @@
 package shared
 
 import (
+	"bufio"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 )
@@ -171,32 +173,144 @@ var (
 	reB64Token = regexp.MustCompile(`[A-Za-z0-9+/]{12,}={0,2}`)
 )
 
-func dlpViews(text string) []string {
-	views := []string{text}
+const (
+	dlpPEMSeekBegin = iota
+	dlpPEMBeginType
+	dlpPEMBeginDelimiter
+	dlpPEMBody
+	dlpPEMEndType
+	dlpPEMEndDelimiter
+)
 
-	dequoted := reShellQuoteChars.ReplaceAllString(text, "")
-	if dequoted != text {
-		views = append(views, dequoted)
+const (
+	dlpPEMBeginPrefix = "-----BEGIN "
+	dlpPEMEndPrefix   = "-----END "
+	dlpPEMKeySuffix   = "PRIVATE KEY"
+	dlpPEMDelimiter   = "-----"
+)
+
+// dlpPEMMatcher recognizes a private-key block across decoded base64 tokens
+// without retaining its potentially large body.
+type dlpPEMMatcher struct {
+	state        int
+	beginWindow  []byte
+	endWindow    []byte
+	suffixWindow []byte
+	delimiterLen int
+	found        bool
+}
+
+func newDLPPEMMatcher() dlpPEMMatcher {
+	return dlpPEMMatcher{
+		beginWindow:  make([]byte, 0, len(dlpPEMBeginPrefix)),
+		endWindow:    make([]byte, 0, len(dlpPEMEndPrefix)),
+		suffixWindow: make([]byte, 0, len(dlpPEMKeySuffix)),
 	}
+}
 
-	src := text
-	if dequoted != text {
-		src = text + "\n" + dequoted
+func appendDLPWindow(window []byte, b byte) []byte {
+	if len(window) == cap(window) {
+		copy(window, window[1:])
+		window[len(window)-1] = b
+		return window
 	}
-	var decoded strings.Builder
+	return append(window, b)
+}
 
-	for _, t := range reB64Token.FindAllString(src, 60) {
-		d := dlpB64Decode(t)
-
-		if len(d) > 0 && hasPrintableRun(d, 8) {
-			decoded.Write(d)
-			decoded.WriteByte('\n')
+func dlpWindowEquals(window []byte, pattern string) bool {
+	if len(window) != len(pattern) {
+		return false
+	}
+	for i, b := range window {
+		if b != pattern[i] {
+			return false
 		}
 	}
-	if decoded.Len() > 0 {
-		views = append(views, decoded.String())
+	return true
+}
+
+func dlpPEMNameByte(b byte) bool {
+	return b == ' ' || b >= 'A' && b <= 'Z'
+}
+
+func (m *dlpPEMMatcher) feed(data []byte) bool {
+	if m.found {
+		return true
 	}
-	return views
+	for _, b := range data {
+		for again := true; again; {
+			again = false
+			switch m.state {
+			case dlpPEMSeekBegin:
+				m.beginWindow = appendDLPWindow(m.beginWindow, b)
+				if dlpWindowEquals(m.beginWindow, dlpPEMBeginPrefix) {
+					m.state = dlpPEMBeginType
+					m.beginWindow = m.beginWindow[:0]
+					m.suffixWindow = m.suffixWindow[:0]
+				}
+			case dlpPEMBeginType:
+				if !dlpPEMNameByte(b) {
+					m.state = dlpPEMSeekBegin
+					m.beginWindow = m.beginWindow[:0]
+					m.suffixWindow = m.suffixWindow[:0]
+					again = true
+					continue
+				}
+				m.suffixWindow = appendDLPWindow(m.suffixWindow, b)
+				if dlpWindowEquals(m.suffixWindow, dlpPEMKeySuffix) {
+					m.state = dlpPEMBeginDelimiter
+					m.delimiterLen = 0
+				}
+			case dlpPEMBeginDelimiter:
+				if b != '-' {
+					m.state = dlpPEMSeekBegin
+					m.beginWindow = m.beginWindow[:0]
+					m.suffixWindow = m.suffixWindow[:0]
+					again = true
+					continue
+				}
+				m.delimiterLen++
+				if m.delimiterLen == len(dlpPEMDelimiter) {
+					m.state = dlpPEMBody
+					m.endWindow = m.endWindow[:0]
+				}
+			case dlpPEMBody:
+				m.endWindow = appendDLPWindow(m.endWindow, b)
+				if dlpWindowEquals(m.endWindow, dlpPEMEndPrefix) {
+					m.state = dlpPEMEndType
+					m.endWindow = m.endWindow[:0]
+					m.suffixWindow = m.suffixWindow[:0]
+				}
+			case dlpPEMEndType:
+				if !dlpPEMNameByte(b) {
+					m.state = dlpPEMBody
+					m.endWindow = m.endWindow[:0]
+					m.suffixWindow = m.suffixWindow[:0]
+					again = true
+					continue
+				}
+				m.suffixWindow = appendDLPWindow(m.suffixWindow, b)
+				if dlpWindowEquals(m.suffixWindow, dlpPEMKeySuffix) {
+					m.state = dlpPEMEndDelimiter
+					m.delimiterLen = 0
+				}
+			case dlpPEMEndDelimiter:
+				if b != '-' {
+					m.state = dlpPEMBody
+					m.endWindow = m.endWindow[:0]
+					m.suffixWindow = m.suffixWindow[:0]
+					again = true
+					continue
+				}
+				m.delimiterLen++
+				if m.delimiterLen == len(dlpPEMDelimiter) {
+					m.found = true
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func dlpB64Decode(tok string) []byte {
@@ -227,6 +341,70 @@ func hasPrintableRun(b []byte, n int) bool {
 	return false
 }
 
+// decodedBase64Reader streams printable decoded tokens as a newline-separated
+// view, retaining at most one decoded token at a time.
+type decodedBase64Reader struct {
+	sources         []string
+	source          int
+	offset          int
+	current         []byte
+	trailingNewline bool
+}
+
+func (r *decodedBase64Reader) nextToken() []byte {
+	for r.source < len(r.sources) {
+		src := r.sources[r.source]
+		if r.offset >= len(src) {
+			r.source++
+			r.offset = 0
+			continue
+		}
+		loc := reB64Token.FindStringIndex(src[r.offset:])
+		if loc == nil {
+			r.source++
+			r.offset = 0
+			continue
+		}
+		start, end := r.offset+loc[0], r.offset+loc[1]
+		r.offset = end
+		decoded := dlpB64Decode(src[start:end])
+		if len(decoded) > 0 && hasPrintableRun(decoded, 8) {
+			return decoded
+		}
+	}
+	return nil
+}
+
+func (r *decodedBase64Reader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if r.trailingNewline {
+		p[0] = '\n'
+		r.trailingNewline = false
+		return 1, nil
+	}
+	if len(r.current) > 0 {
+		n := copy(p, r.current)
+		r.current = r.current[n:]
+		if len(r.current) == 0 {
+			r.trailingNewline = true
+		}
+		return n, nil
+	}
+	next := r.nextToken()
+	if next == nil {
+		return 0, io.EOF
+	}
+	r.current = next
+	return r.Read(p)
+}
+
+func dlpPatternCanMatchAcrossDecodedTokens(re *regexp.Regexp) bool {
+	pattern := re.String()
+	return strings.Contains(pattern, `\s`) || strings.Contains(pattern, `(?s:`) || strings.Contains(pattern, `\n`)
+}
+
 func DLPScanViews(text string, cfg *DLPConfig) string {
 	if cfg == nil || text == "" {
 		return ""
@@ -234,13 +412,77 @@ func DLPScanViews(text string, cfg *DLPConfig) string {
 
 	text = RedactedMarker.ReplaceAllString(text, "")
 	best, bestRank := "", -1
-	for _, v := range dlpViews(text) {
-		hit := DLPScan(v, cfg)
+	consider := func(hit string) {
 		if hit == "" {
+			return
+		}
+		if rank := DLPHitRank(hit, cfg); bestRank < 0 || rank < bestRank {
+			best, bestRank = hit, rank
+		}
+	}
+	consider(DLPScan(text, cfg))
+
+	dequoted := reShellQuoteChars.ReplaceAllString(text, "")
+	if dequoted != text {
+		consider(DLPScan(dequoted, cfg))
+	}
+	customSources := []string{text}
+	if dequoted != text {
+		customSources = append(customSources, dequoted)
+	}
+	for _, c := range cfg.Custom {
+		re, err := GlobToRegexp(c.Re)
+		if err != nil {
 			continue
 		}
-		if r := DLPHitRank(hit, cfg); bestRank < 0 || r < bestRank {
-			best, bestRank = hit, r
+		if re.MatchReader(bufio.NewReader(&decodedBase64Reader{sources: customSources})) {
+			name := c.Name
+			if name == "" {
+				name = "custom pattern"
+			}
+			consider(name)
+		}
+	}
+	enabled := make(map[string]bool, len(cfg.Patterns))
+	for _, name := range cfg.Patterns {
+		enabled[name] = true
+	}
+	for _, pattern := range dlpPatterns {
+		if !enabled[pattern.Name] || !dlpPatternCanMatchAcrossDecodedTokens(pattern.Re) {
+			continue
+		}
+		if pattern.Re.MatchReader(bufio.NewReader(&decodedBase64Reader{sources: customSources})) {
+			consider(pattern.Name)
+		}
+	}
+
+	pemMatcher := newDLPPEMMatcher()
+	scanBase64 := func(src string) {
+		for offset := 0; offset < len(src); {
+			loc := reB64Token.FindStringIndex(src[offset:])
+			if loc == nil {
+				break
+			}
+			start, end := offset+loc[0], offset+loc[1]
+			decoded := dlpB64Decode(src[start:end])
+			if len(decoded) > 0 && hasPrintableRun(decoded, 8) {
+				consider(DLPScan(string(decoded), cfg))
+				pemMatcher.feed(decoded)
+				pemMatcher.feed([]byte{'\n'})
+			}
+			offset = end
+		}
+	}
+	scanBase64(text)
+	if dequoted != text {
+		scanBase64(dequoted)
+	}
+	if pemMatcher.found {
+		for _, pattern := range cfg.Patterns {
+			if pattern == "Private key block" {
+				consider(pattern)
+				break
+			}
 		}
 	}
 	return best

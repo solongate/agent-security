@@ -67,7 +67,8 @@ func TestSweepLegacyScratchLeavesUnknownFilesAndTheDirectory(t *testing.T) {
 
 func TestWriteDenyFlagWritesExpectedFields(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "flags")
-	writeDenyFlag(dir, "Bash", "call-42")
+	args := map[string]interface{}{"command": "echo hi"}
+	writeDenyFlag(dir, "Bash", "call-42", args)
 
 	b, err := os.ReadFile(filepath.Join(dir, ".last-deny"))
 	if err != nil {
@@ -79,6 +80,9 @@ func TestWriteDenyFlagWritesExpectedFields(t *testing.T) {
 	}
 	if rec["tool"] != "Bash" || rec["id"] != "call-42" {
 		t.Errorf("rec = %v", rec)
+	}
+	if rec["fp"] == "" || rec["fp"] == nil {
+		t.Errorf("rec is missing fingerprint fp: %v", rec)
 	}
 	if _, ok := rec["ts"]; !ok {
 		t.Errorf("rec is missing a timestamp: %v", rec)
@@ -98,7 +102,7 @@ func TestWriteDenyFlagFailsSilentlyWhenTheDirCannotBeCreated(t *testing.T) {
 			t.Fatalf("writeDenyFlag panicked: %v", r)
 		}
 	}()
-	writeDenyFlag(dir, "Bash", "call-1")
+	writeDenyFlag(dir, "Bash", "call-1", nil)
 
 	if _, err := os.Stat(filepath.Join(dir, ".last-deny")); err == nil {
 		t.Error("a flag was written despite the directory being uncreatable")

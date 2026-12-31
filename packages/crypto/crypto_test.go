@@ -6,6 +6,7 @@ package crypto
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -51,6 +52,21 @@ func TestVerifyRejectsWrongKey(t *testing.T) {
 	sig := Sign(kp.Private, payload)
 	if Verify(other.Public, payload, sig) {
 		t.Fatal("expected signature to fail against the wrong public key")
+	}
+}
+
+func TestVerifyRejectsAKeyOfTheWrongLength(t *testing.T) {
+	kp, err := GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte("policy.json contents")
+	sig := Sign(kp.Private, payload)
+	// ed25519.Verify panics on these; Verify must just say no.
+	for _, pub := range [][]byte{nil, {}, kp.Public[:16]} {
+		if Verify(pub, payload, sig) {
+			t.Errorf("a %d-byte public key verified a signature", len(pub))
+		}
 	}
 }
 
@@ -162,6 +178,58 @@ func TestVerifyDocumentTreatsMissingSignatureAsUnsigned(t *testing.T) {
 	}
 	if signed || valid {
 		t.Fatalf("expected signed=false valid=false for a legacy unsigned document, got signed=%v valid=%v", signed, valid)
+	}
+}
+
+func TestVerifyDocumentReportsAMalformedSignature(t *testing.T) {
+	kp, err := GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte(`{"policy":"default","_sig":"%not-base64%"}`)
+	_, signed, valid, err := VerifyDocument(raw, kp.Public)
+	if !errors.Is(err, ErrMalformedSignature) {
+		t.Fatalf("got err=%v, want ErrMalformedSignature", err)
+	}
+	if !signed || valid {
+		t.Fatalf("expected signed=true valid=false for an undecodable signature, got signed=%v valid=%v", signed, valid)
+	}
+}
+
+func TestVerifyDocumentDoesNotCallBadJSONAMalformedSignature(t *testing.T) {
+	kp, err := GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, err = VerifyDocument([]byte(`{"_sig":`), kp.Public)
+	if err == nil || errors.Is(err, ErrMalformedSignature) {
+		t.Fatalf("got err=%v, want a JSON error that is not ErrMalformedSignature", err)
+	}
+}
+
+func TestVerifyDocumentWithNoTrustedKeyIsSignedButNotValid(t *testing.T) {
+	kp, err := GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := SignDocument(kp, map[string]any{"policy": "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A machine with no signing identity has no key to pass. That used to
+	// panic inside ed25519.Verify instead of reporting a signature it cannot
+	// check.
+	_, isSigned, valid, err := VerifyDocument(raw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !isSigned || valid {
+		t.Fatalf("expected signed=true valid=false with no trusted key, got signed=%v valid=%v", isSigned, valid)
 	}
 }
 

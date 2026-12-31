@@ -52,6 +52,7 @@ type (
 	setProtectedMsg struct {
 		genTag
 		rows []protectedLine
+		err  error
 	}
 
 	setRunMsg struct {
@@ -96,8 +97,9 @@ type Settings struct {
 	selfProt  bool
 	haveSelf  bool
 
-	protected []protectedLine
-	selfErr   error
+	protected    []protectedLine
+	protectedErr error
+	selfErr      error
 
 	hidden map[string]bool
 
@@ -172,7 +174,7 @@ func (p *Settings) loadProtected() tea.Cmd {
 		paths, err := client.Settings.ProtectedPaths(bg())
 		if err != nil {
 
-			return setProtectedMsg{genTag: t}
+			return setProtectedMsg{genTag: t, err: err}
 		}
 		rows := make([]protectedLine, 0, len(paths))
 		for _, path := range paths {
@@ -259,7 +261,7 @@ func (p *Settings) Update(msg tea.Msg, ctx tui.PanelContext) (tui.Panel, tea.Cmd
 		if m.tok != p.tok {
 			return p, nil
 		}
-		p.protected = m.rows
+		p.protected, p.protectedErr = m.rows, m.err
 
 	case setRunMsg:
 		p.busy = false

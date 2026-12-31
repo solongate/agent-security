@@ -119,7 +119,6 @@ func (p *DLP) View(ctx tui.PanelContext) string {
 	}
 	for _, c := range p.dlp.DLP.Custom {
 		isCur := p.focused && ei == selC
-		left, core, right := wcParts(c.Re)
 		l := newLine(isCur)
 		cursorStyle, cursor := stDim, "  "
 		if isCur {
@@ -128,11 +127,19 @@ func (p *DLP) View(ctx tui.PanelContext) string {
 		l.put(cursor, cursorStyle.Bold(isCur))
 		l.put(c.Name, stAccent.Bold(isCur))
 		l.put("  ", stDim)
-		txt, st := starLeft(left)
-		l.put(txt, st.Bold(isCur))
-		l.put(truncate(core, max(6, p.cols-len([]rune(c.Name))-14)), stDim.Bold(isCur))
-		txt, st = starRight(right)
-		l.put(txt, st.Bold(isCur))
+		room := max(6, p.cols-len([]rune(c.Name))-14)
+		if c.Regex {
+			// The wildcard marks would misread a regex: its * is a repeat.
+			l.put("regex ", stDim.Bold(isCur))
+			l.put(truncate(c.Re, room), stDim.Bold(isCur))
+		} else {
+			left, core, right := wcParts(c.Re)
+			txt, st := starLeft(left)
+			l.put(txt, st.Bold(isCur))
+			l.put(truncate(core, room), stDim.Bold(isCur))
+			txt, st = starRight(right)
+			l.put(txt, st.Bold(isCur))
+		}
 		lines = append(lines, dlpLine{l.String(), ei, 1})
 		ei++
 	}
@@ -202,15 +209,19 @@ func (p *DLP) View(ctx tui.PanelContext) string {
 			if p.editIdx >= 0 {
 				verb = "edit"
 			}
-			l.put(verb+` pattern for "`+p.newName+`" (glob, * = any chars): `, stWarn)
+			kind := "glob, * = any chars"
+			if p.newRegex {
+				kind = "regex"
+			}
+			l.put(verb+` pattern for "`+p.newName+`" (`+kind+`): `, stWarn)
 		}
 		v := p.input.Value()
-		if p.adding != dlpAddName {
+		if p.adding != dlpAddName && !p.newRegex {
 			txt, st := starLeft(strings.HasPrefix(v, "*"))
 			l.put(txt, st)
 		}
 		l.put(p.input.View(), stPlain)
-		if p.adding != dlpAddName {
+		if p.adding != dlpAddName && !p.newRegex {
 			txt, st := starRight(len(v) > 1 && strings.HasSuffix(v, "*"))
 			l.put(txt, st)
 		}

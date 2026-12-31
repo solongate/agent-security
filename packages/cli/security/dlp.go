@@ -17,7 +17,7 @@ func dlpUsage() string {
 		cliutil.Row("dlp mode <off|detect|redact|block>", "detect records · redact masks · block refuses"),
 		cliutil.Row("dlp enable <pattern>", "enable a built-in pattern"),
 		cliutil.Row("dlp disable <pattern>", "disable a built-in pattern"),
-		cliutil.Row("dlp add-custom --name X --re <regex>", "add a custom pattern"),
+		cliutil.Row("dlp add-custom --name X --re <regex>", "add a custom regex (RE2 syntax, case-sensitive)"),
 		cliutil.Row("dlp remove-custom <name>", "remove a custom pattern"),
 	})
 }
@@ -68,7 +68,11 @@ func RunDLP(ctx context.Context, c *client.Client, p cliutil.ParsedArgs) (int, e
 		if len(layers.DLP.Custom) > 0 {
 			cliutil.Errln(cliutil.Dim("\n  Custom:"))
 			for _, cp := range layers.DLP.Custom {
-				cliutil.Errln("    " + cliutil.Cyan(cp.Name) + "  " + cliutil.Dim(cp.Re))
+				kind := "glob, only * is special"
+				if cp.Regex {
+					kind = "regex"
+				}
+				cliutil.Errln("    " + cliutil.Cyan(cp.Name) + "  " + cliutil.Dim(cp.Re+"  ("+kind+")"))
 			}
 		}
 		return 0, nil
@@ -130,11 +134,22 @@ func RunDLP(ctx context.Context, c *client.Client, p cliutil.ParsedArgs) (int, e
 		if name == "" || re == "" {
 			return cliutil.UsageErr("Usage: dlp add-custom --name <name> --re <regex>")
 		}
+		pattern := client.CustomPattern{Name: name, Re: re, Regex: true}
+		// The guard skips a pattern it cannot use without a word, so this is
+		// the only place the person who wrote it can be told.
+		if _, err := pattern.Compile(); err != nil {
+			return cliutil.UsageErr(`Invalid --re "` + re + `": ` + err.Error() +
+				".\n  Nothing was saved. A glob such as *SECRET* is added in the TUI.")
+		}
 		next := layers
-		next.DLP.Custom = append(withoutCustom(layers.DLP.Custom, name), client.CustomPattern{Name: name, Re: re})
+		next.DLP.Custom = append(withoutCustom(layers.DLP.Custom, name), pattern)
 		saved, err := save(next)
 		if err != nil {
 			return 1, err
+		}
+		if pattern.TextAnchored() {
+			cliutil.Errln("  Note: ^ and $ match the start and end of everything scanned (all of a call's arguments,")
+			cliutil.Errln("  or a whole file), not of a word. Leave them out to catch the value anywhere.")
 		}
 		if jsonOut {
 			cliutil.PrintJSON(saved.DLP)

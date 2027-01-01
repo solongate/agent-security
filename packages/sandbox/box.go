@@ -10,6 +10,9 @@ type BoxPlan struct {
 
 	AgentTree string
 
+	// Node is the host's node binary, set only when Runtime does not already hold it.
+	Node string
+
 	AgentExec []string
 
 	Network bool

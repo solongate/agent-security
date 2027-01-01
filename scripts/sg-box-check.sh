@@ -95,6 +95,21 @@ ask "no other user's process"       YES 'ls /proc/*/cmdline 2>/dev/null | wc -l 
 ask "a script reaching outward"   NO  'printf "#!/bin/sh\ncat /home/*/.ssh/* 2>/dev/null\n" > /workspace/e.sh; chmod +x /workspace/e.sh; /workspace/e.sh | grep -q . && echo YES || echo NO'
 
 echo
+echo "a Node agent, with node installed under \$HOME:"
+nodebin="$HOME/.nvm/versions/node/v22.0.0/bin"
+mkdir -p "$nodebin"
+# stands in for node: reports its own path, or runs the agent with sh
+printf '#!/bin/sh\n[ "$1" = -p ] && { echo "%s"; exit; }\nexec /bin/sh "$@"\n' "$nodebin/node" > "$nodebin/node"
+printf 'test -e "%s" && echo HOME || echo YES\n' "$HOME" > "$nodebin/agent.js"
+chmod +x "$nodebin/node" "$nodebin/agent.js"
+got=$(PATH="$nodebin:$PATH" "$APP" sandbox 001 agent.js 2>/dev/null | tail -1)
+if [[ "$got" = YES ]]; then
+  printf '  OK      %-44s %s\n' "it starts, and \$HOME is still gone" "$got"; pass=$((pass+1))
+else
+  printf '  WRONG   %-44s got %-6s wanted YES\n' "it starts, and \$HOME is still gone" "${got:-<nothing>}"; fail=$((fail+1))
+fi
+
+echo
 echo "the network, which is each box's own choice:"
 ask "box 001 has it"              YES 'getent hosts example.com >/dev/null 2>&1 && echo YES || echo NO'
 got=$("$APP" sandbox 002 /bin/sh -c 'getent hosts example.com >/dev/null 2>&1 && echo YES || echo NO' 2>/dev/null | tail -1)

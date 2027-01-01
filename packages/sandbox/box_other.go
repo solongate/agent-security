@@ -16,8 +16,8 @@ func BoxLaunch(p BoxPlan, env []string) (Report, error) {
 	return Report{Err: errNoBox}, errNoBox
 }
 
-func BoxAgent(name string, argv []string) (string, []string, error) {
-	return "", nil, errNoBox
+func BoxAgent(ws, name string, argv []string) (string, string, []string, error) {
+	return "", "", nil, errNoBox
 }
 
 func DefaultBoxRuntime() []string { return nil }

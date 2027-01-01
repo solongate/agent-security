@@ -73,6 +73,25 @@ expect "a clean argument still passes in block mode" 0 "$(call Bash '{"command":
 
 expect "a split secret is still caught" 2 "$(call Bash '{"command":"printf AKIA\"\"IOSFODNN7EXAMPLE"}')"
 
+policy <<JSON
+{ "policy": null, "security": { "dlpBlock": { "patterns": [], "custom": [
+  { "name": "acme", "re": "ACME-[0-9]{12}", "regex": true },
+  { "name": "word", "re": "*COMPANYSECRET*" } ] } } }
+JSON
+expect "a custom regex refuses what it matches" 2 "$(call Bash '{"command":"echo ACME-123456789012"}')"
+expect "a custom glob still refuses"            2 "$(call Bash '{"command":"echo my-companysecret"}')"
+
+policy <<JSON
+{ "policy": null, "security": { "dlpBlock": { "patterns": [], "custom": [
+  { "name": "broken", "re": "(foo", "regex": true },
+  { "name": "empty", "re": "a*", "regex": true } ] } } }
+JSON
+expect "an unusable regex refuses nothing"      0 "$(call Bash '{"command":"echo hello"}')"
+
+policy <<JSON
+{ "policy": null, "security": { "dlpBlock": { "patterns": ["AWS access key"], "custom": [] } } }
+JSON
+
 echo
 echo "DLP, a secret in the file being read:"
 expect "block mode refuses the read" 2 "$(call Read '{"file_path":"'"$T"'/proj/secret.env"}')"

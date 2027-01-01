@@ -304,7 +304,7 @@ func printHelp() {
 	cmd("dlp mode <off|detect|redact|block>", "detect records, redact masks, block refuses")
 	cmd("dlp enable <pattern>", "enable a built-in pattern")
 	cmd("dlp disable <pattern>", "disable a built-in pattern")
-	cmd("dlp add-custom --name X --re <regex>", "add a custom pattern")
+	cmd("dlp add-custom --name X --re <regex>", "add a custom regex (RE2 syntax, case-sensitive)")
 	cmd("dlp remove-custom <name>", "remove a custom pattern")
 
 	head("Monitoring")

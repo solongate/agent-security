@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 
 	"github.com/solongate/agent-security/packages/core/vocab"
+	"github.com/solongate/agent-security/packages/shared"
 )
 
 type PolicyMode string
@@ -241,10 +242,9 @@ const (
 	LayerBlock  LayerMode = "block"
 )
 
-type CustomPattern struct {
-	Name string `json:"name"`
-	Re   string `json:"re"`
-}
+// CustomPattern is the guard's own type, so a field the guard reads cannot be
+// dropped on the way through the CLI or the TUI.
+type CustomPattern = shared.DLPCustom
 
 type SecurityLayers struct {
 	RateLimit struct {

@@ -90,6 +90,7 @@ func (p *DLP) key(k tea.KeyMsg) tea.Cmd {
 
 	case "a":
 		p.newName = ""
+		p.newRegex = false
 		p.editIdx = -1
 		p.beginInput(dlpAddName, "")
 
@@ -114,6 +115,7 @@ func (p *DLP) key(k tea.KeyMsg) tea.Cmd {
 			if cur.i < len(p.dlp.DLP.Custom) {
 				p.editIdx = cur.i
 				p.newName = p.dlp.DLP.Custom[cur.i].Name
+				p.newRegex = p.dlp.DLP.Custom[cur.i].Regex
 				p.beginInput(dlpAddRe, p.dlp.DLP.Custom[cur.i].Re)
 			}
 		}
@@ -151,6 +153,7 @@ func (p *DLP) endInput() {
 func (p *DLP) editKey(k tea.KeyMsg) tea.Cmd {
 	if k.String() == "esc" {
 		p.endInput()
+		p.status = ""
 		return nil
 	}
 	if k.String() != "enter" {
@@ -171,10 +174,20 @@ func (p *DLP) editKey(k tea.KeyMsg) tea.Cmd {
 
 	default:
 		if v != "" {
+			next := client.CustomPattern{Name: p.newName, Re: v, Regex: p.newRegex}
+			if next.Regex {
+				// A space at either end is part of a regex. A bad one keeps
+				// the input open: saved, it would be skipped in silence.
+				next.Re = p.input.Value()
+				if _, err := next.Compile(); err != nil {
+					p.status = "✗ " + errText(err)
+					return nil
+				}
+			}
 			if p.editIdx >= 0 && p.editIdx < len(p.dlp.DLP.Custom) {
-				p.dlp.DLP.Custom[p.editIdx] = client.CustomPattern{Name: p.newName, Re: v}
+				p.dlp.DLP.Custom[p.editIdx] = next
 			} else {
-				p.dlp.DLP.Custom = append(p.dlp.DLP.Custom, client.CustomPattern{Name: p.newName, Re: v})
+				p.dlp.DLP.Custom = append(p.dlp.DLP.Custom, next)
 			}
 			p.mutated()
 		}

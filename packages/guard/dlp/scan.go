@@ -29,7 +29,7 @@ func ScanText(text string, cfg *shared.DLPConfig) []string {
 		}
 	}
 	for _, c := range cfg.Custom {
-		re, err := shared.GlobToRegexp(c.Re)
+		re, err := c.Compile()
 		if err != nil {
 			continue
 		}

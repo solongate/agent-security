@@ -87,7 +87,7 @@ For Windows, none of these run. Only the unit tests above do.
 Two things check the decision path, and neither is a test suite. Ten
 end-to-end cases drive the real guard binary through protected paths,
 require-sandbox, agent scoping, and the `.last-deny` flag, asserting the exit
-code the guard must produce; twenty-five more drive it through every layer
+code the guard must produce; twenty-eight more drive it through every layer
 that refuses something. That means DLP in all four modes and on file content,
 the rate limit, tamper protection, the four policy constraint kinds, whitelist
 mode. Alongside them, Go's own unit tests cover the decisions a pure function

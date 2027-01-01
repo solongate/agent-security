@@ -136,7 +136,7 @@ func DLPScan(text string, cfg *DLPConfig) string {
 		}
 	}
 	for _, c := range cfg.Custom {
-		re, err := GlobToRegexp(c.Re)
+		re, err := c.Compile()
 		if err != nil {
 			continue
 		}
@@ -431,7 +431,7 @@ func DLPScanViews(text string, cfg *DLPConfig) string {
 		customSources = append(customSources, dequoted)
 	}
 	for _, c := range cfg.Custom {
-		re, err := GlobToRegexp(c.Re)
+		re, err := c.Compile()
 		if err != nil {
 			continue
 		}

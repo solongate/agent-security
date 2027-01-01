@@ -78,6 +78,10 @@ type DLP struct {
 	newName string
 	editIdx int
 	input   textinput.Model
+
+	// newRegex is the kind of the entry being edited, kept with newName so
+	// saving the edit cannot turn a regex into a glob.
+	newRegex bool
 }
 
 func NewDLP(d tui.Deps) *DLP {

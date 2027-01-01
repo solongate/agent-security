@@ -8,6 +8,10 @@ import "encoding/json"
 type DLPCustom struct {
 	Name string `json:"name"`
 	Re   string `json:"re"`
+
+	// Regex says Re is a regular expression. Without it Re is a glob, which is
+	// what every entry stored before the field existed is.
+	Regex bool `json:"regex,omitempty"`
 }
 
 type DLPConfig struct {

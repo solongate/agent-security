@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/solongate/agent-security/packages/guard/guardcore"
 )
 
 var scratchFiles = map[string]bool{
@@ -43,7 +45,7 @@ func sweepLegacyScratch() {
 	}
 }
 
-func writeDenyFlag(dir, tool, callID string) {
+func writeDenyFlag(dir, tool, callID string, args map[string]interface{}) {
 	if os.MkdirAll(dir, 0o755) != nil {
 		return
 	}
@@ -51,6 +53,7 @@ func writeDenyFlag(dir, tool, callID string) {
 		"tool": tool,
 		"ts":   time.Now().UnixMilli(),
 		"id":   callID,
+		"fp":   guardcore.ArgsFingerprint(args),
 	})
 	if err != nil {
 		return

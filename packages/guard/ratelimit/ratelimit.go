@@ -85,8 +85,17 @@ func check(file string, limits *shared.RateLimit) string {
 		return ""
 	}
 
-	st, err := os.Stat(file)
+	// Size and read must come from the same file. Another process may compact
+	// (rename a smaller file over this one) at any moment, so measure the open
+	// descriptor, not the path: a separate Stat could see the old, larger file
+	// while the Open binds to the new, smaller one.
+	rf, err := os.Open(file)
 	if err != nil {
+		return ""
+	}
+	st, err := rf.Stat()
+	if err != nil {
+		rf.Close()
 		return ""
 	}
 	size := st.Size()
@@ -96,12 +105,9 @@ func check(file string, limits *shared.RateLimit) string {
 	}
 	from -= from % rlRecord
 
-	rf, err := os.Open(file)
-	if err != nil {
-		return ""
-	}
 	buf := make([]byte, size-from)
 	n, _ := rf.ReadAt(buf, from)
+	// Close before compact: Windows cannot rename over a file that is open.
 	rf.Close()
 	buf = buf[:n]
 
@@ -119,14 +125,13 @@ func check(file string, limits *shared.RateLimit) string {
 		entries = append(entries, e)
 	}
 
-	if reason := rlExceeded(entries, mine, now, limits); reason != "" {
-		return reason
-	}
-
+	// Compact whatever the verdict. Every call appends its record, refused
+	// ones included, so compacting only on calls that get through would let
+	// the log of an agent stuck at its limit grow for as long as it retries.
 	if size > rlMaxFile {
 		compact(file, entries)
 	}
-	return ""
+	return rlExceeded(entries, mine, now, limits)
 }
 
 // rlFormat renders one log record: the millisecond stamp zero-padded to

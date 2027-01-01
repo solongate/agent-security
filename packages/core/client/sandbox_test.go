@@ -108,6 +108,20 @@ func TestValidateSandboxDirRefusesWhatIsNotAConfinement(t *testing.T) {
 	}
 }
 
+func TestValidateSandboxDirRefusesSymlinkToHome(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		t.Skip("no home directory to point a symlink at")
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(home, link); err != nil {
+		t.Skipf("cannot create a symlink here: %v", err)
+	}
+	if got, err := validateSandboxDir(link); err == nil {
+		t.Errorf("validateSandboxDir(%q) was accepted: it resolves to the home directory, returned %q", link, got)
+	}
+}
+
 func TestPolicyAppliesTo(t *testing.T) {
 	cases := []struct {
 		name   string

@@ -6,7 +6,14 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-const GUARD_TIMEOUT_MS = 8000;
+// Each call site gets its own budget. The blocking check is the one whose
+// answer gates a tool call, so it keeps the longest. The audit call's result
+// can redact output, so it also waits. Token telemetry is fire-and-forget and
+// nothing reads its result, so it gets a short budget and never holds up the
+// session.
+const GUARD_CHECK_TIMEOUT_MS = 8000;
+const GUARD_AUDIT_TIMEOUT_MS = 8000;
+const GUARD_TELEMETRY_TIMEOUT_MS = 2000;
 
 const GUARD_BAKED = '__SOLONGATE_GUARD_BIN__';
 // The installed binary carries .exe on Windows (goBinaryNames in
@@ -93,7 +100,7 @@ export const SolonGate = async ({ directory, worktree } = {}) => {
         session_id: input?.sessionID ?? '',
         tool_use_id: input?.callID ?? '',
         cwd,
-      }, GUARD_TIMEOUT_MS);
+      }, GUARD_CHECK_TIMEOUT_MS);
 
       if (!res) return;
 
@@ -138,7 +145,7 @@ export const SolonGate = async ({ directory, worktree } = {}) => {
               cache_write: cacheWrite,
               total,
               at: info.time?.completed ? Number(info.time.completed) : 0,
-            }, GUARD_TIMEOUT_MS);
+            }, GUARD_TELEMETRY_TIMEOUT_MS);
           }
         }
 
@@ -153,7 +160,7 @@ export const SolonGate = async ({ directory, worktree } = {}) => {
         session_id: input?.sessionID ?? '',
         tool_use_id: input?.callID ?? '',
         cwd,
-      }, GUARD_TIMEOUT_MS);
+      }, GUARD_AUDIT_TIMEOUT_MS);
       if (!res) return;
       const masked = redactedOutput(res);
       if (masked === null) return;

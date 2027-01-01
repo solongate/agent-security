@@ -34,10 +34,17 @@ type watchRow struct {
 
 const (
 	watchTailBytes = 131072
-	localPollEvery = 2 * time.Second
-	cloudPollEvery = 4 * time.Second
 
 	seenLimit = 4096
+)
+
+// The poll intervals are variables only so a test can run the tail quickly,
+// and watchPrimed lets a test wait until the initial poll has read the
+// existing history.
+var (
+	localPollEvery = 2 * time.Second
+	cloudPollEvery = 4 * time.Second
+	watchPrimed    = func() {}
 )
 
 var whitespaceRun = regexp.MustCompile(`\s+`)
@@ -51,6 +58,26 @@ func watchUsage() string {
 		cliutil.Row("watch --cloud-only", "only the cloud audit log"),
 		cliutil.Row("watch --json", "one JSON object per call"),
 	})
+}
+
+func newCloudEntries(seen map[string]bool, entries []client.AuditEntry) (fresh []client.AuditEntry, next map[string]bool) {
+	for _, e := range entries {
+		if seen[e.ID] {
+			continue
+		}
+		seen[e.ID] = true
+		fresh = append(fresh, e)
+	}
+	if len(seen) <= seenLimit {
+		return fresh, seen
+	}
+
+	// The API returns the newest entries, so older IDs cannot re-enter the next window.
+	next = make(map[string]bool, len(entries))
+	for _, e := range entries {
+		next[e.ID] = true
+	}
+	return fresh, next
 }
 
 func RunWatch(ctx context.Context, c *client.Client, p cliutil.ParsedArgs) (int, error) {
@@ -123,8 +150,11 @@ func RunWatch(ctx context.Context, c *client.Client, p cliutil.ParsedArgs) (int,
 		}
 	}
 
+	// c.Audit reads the same local audit log pollLocal tails, so running both
+	// by default printed every call twice, once as LOC and once as CLD. The
+	// second source only runs when it was asked for by name.
 	pollCloud := func() {
-		if localOnly {
+		if !cloudOnly {
 			return
 		}
 		res, err := c.Audit.List(ctx, client.AuditQuery{Limit: 50})
@@ -132,15 +162,10 @@ func RunWatch(ctx context.Context, c *client.Client, p cliutil.ParsedArgs) (int,
 
 			return
 		}
-		if len(seen) > seenLimit {
-			seen = map[string]bool{}
-		}
+		entries, nextSeen := newCloudEntries(seen, res.Entries)
+		seen = nextSeen
 		var rows []watchRow
-		for _, e := range res.Entries {
-			if seen[e.ID] {
-				continue
-			}
-			seen[e.ID] = true
+		for _, e := range entries {
 			at, _ := parseTimestamp(e.CreatedAt)
 			rows = append(rows, watchRow{
 				At:         at,
@@ -165,6 +190,7 @@ func RunWatch(ctx context.Context, c *client.Client, p cliutil.ParsedArgs) (int,
 	pollLocal()
 	pollCloud()
 	first = false
+	watchPrimed()
 
 	localTick := time.NewTicker(localPollEvery)
 	defer localTick.Stop()

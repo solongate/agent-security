@@ -19,6 +19,7 @@ import (
 	"github.com/solongate/agent-security/packages/core/client"
 	"github.com/solongate/agent-security/packages/core/config"
 	"github.com/solongate/agent-security/packages/core/install"
+	pcrypto "github.com/solongate/agent-security/packages/crypto"
 )
 
 func newClient(t *testing.T) (*client.Client, context.Context, string) {
@@ -641,7 +642,7 @@ func TestProtectedCheckWarnsWhenProtectedPathIsMissing(t *testing.T) {
 	}
 }
 
-func TestProtectedCheckPolicyFormatVersion(t *testing.T) {
+func TestLeftoverChecksPolicyFormatVersion(t *testing.T) {
 	cases := []struct {
 		name      string
 		configure func(t *testing.T, c *client.Client, ctx context.Context, path string)
@@ -693,7 +694,7 @@ func TestProtectedCheckPolicyFormatVersion(t *testing.T) {
 				path: {Path: path, How: "chattr +i", Immutable: true},
 			})
 
-			matches := checksNamed(protectedCheck(ctx, c), "policy format")
+			matches := checksNamed(leftoverChecks(), "policy format")
 			if tc.wantCheck == nil {
 				if len(matches) != 0 {
 					t.Errorf("policy format checks = %+v, want none for the current format", matches)
@@ -707,7 +708,7 @@ func TestProtectedCheckPolicyFormatVersion(t *testing.T) {
 	}
 }
 
-func TestProtectedCheckStaleCredential(t *testing.T) {
+func TestLeftoverChecksStaleCredential(t *testing.T) {
 	cases := []struct {
 		name  string
 		files []string
@@ -752,7 +753,7 @@ func TestProtectedCheckStaleCredential(t *testing.T) {
 				t.Errorf("protected paths checks = %+v, want the unrelated checks to remain", protectedPaths)
 			}
 
-			staleChecks := checksNamed(checks, "stale credential")
+			staleChecks := checksNamed(leftoverChecks(), "stale credential")
 			if len(staleChecks) != len(wantPaths) {
 				t.Fatalf("stale credential checks = %+v, want %d check(s)", staleChecks, len(wantPaths))
 			}
@@ -780,7 +781,7 @@ func TestProtectedCheckStaleCredential(t *testing.T) {
 	}
 }
 
-func TestProtectedCheckSkipsStaleCredentialsWhenHomeLookupFails(t *testing.T) {
+func TestLeftoverChecksSkipStaleCredentialsWhenHomeLookupFails(t *testing.T) {
 	c, ctx, home := newIsolatedClient(t)
 	protected := filepath.Join(home, "protected.txt")
 	if err := os.WriteFile(protected, []byte("x"), 0o644); err != nil {
@@ -799,11 +800,61 @@ func TestProtectedCheckSkipsStaleCredentialsWhenHomeLookupFails(t *testing.T) {
 
 	checks := protectedCheck(ctx, c)
 	// Issue #129 tracks surfacing an explicit check when resolving the home directory fails.
-	if staleChecks := checksNamed(checks, "stale credential"); len(staleChecks) != 0 {
+	if staleChecks := checksNamed(leftoverChecks(), "stale credential"); len(staleChecks) != 0 {
 		t.Errorf("stale credential checks = %+v, want fail-open behavior with none", staleChecks)
 	}
 	if protectedPaths := checksNamed(checks, "protected paths"); len(protectedPaths) != 1 {
 		t.Errorf("protected paths checks = %+v, want the unrelated checks to remain", protectedPaths)
+	}
+}
+
+// The stale credential and policy format rows have nothing to do with
+// protected paths, so they must show up on a machine that has none.
+func TestCollectChecksLeftoversWithoutProtectedPaths(t *testing.T) {
+	c, ctx, home := newIsolatedClient(t)
+
+	sgDir := filepath.Join(home, ".solongate")
+	if err := os.MkdirAll(sgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(sgDir, "accounts.json")
+	if err := os.WriteFile(stale, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	kp, err := pcrypto.LoadOrCreateKeyPair(filepath.Join(sgDir, "crypto"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := pcrypto.SignDocument(kp, map[string]any{"policy": nil, "_v": 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(client.PolicyPath(), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if paths, err := c.Settings.ProtectedPaths(ctx); err != nil || len(paths) != 0 {
+		t.Fatalf("ProtectedPaths() = %v, %v, want none", paths, err)
+	}
+
+	found := map[string]Check{}
+	for _, ch := range CollectChecks(ctx, c) {
+		found[ch.Name] = ch
+	}
+	if got, ok := found["stale credential"]; !ok {
+		t.Error("expected a stale credential check for a leftover accounts.json")
+	} else if got.OK != StateWarn || !strings.Contains(got.Detail, stale) {
+		t.Errorf("stale credential check = %+v", got)
+	}
+	if got, ok := found["policy format"]; !ok {
+		t.Error("expected a policy format check for a file written by a newer build")
+	} else if got.OK != StateWarn || !strings.Contains(got.Detail, "v2") {
+		t.Errorf("policy format check = %+v", got)
 	}
 }
 

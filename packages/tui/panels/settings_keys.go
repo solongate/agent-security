@@ -144,7 +144,7 @@ func (p *Settings) activate(r setRow) tea.Cmd {
 		)
 
 	case "self":
-		if !p.haveSelf {
+		if !p.haveSelf || p.selfErr != nil {
 			return nil
 		}
 		want := !p.selfProt
@@ -158,7 +158,7 @@ func (p *Settings) activate(r setRow) tea.Cmd {
 		}, "self")
 
 	case "ll-enabled":
-		if !p.haveLocal {
+		if !p.haveLocal || p.localErr != nil {
 			return nil
 		}
 		if !p.local.Enabled && strings.TrimSpace(p.local.Path) == "" {
@@ -177,6 +177,11 @@ func (p *Settings) activate(r setRow) tea.Cmd {
 		}, "local")
 
 	case "ll-path":
+		// Saving a path writes the enabled switch with it, and without a loaded
+		// value that would turn local logs off.
+		if !p.haveLocal || p.localErr != nil {
+			return nil
+		}
 		p.editing = "path"
 		p.beginInput(p.local.Path)
 

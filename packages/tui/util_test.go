@@ -47,6 +47,30 @@ func TestCollapseSpace(t *testing.T) {
 	}
 }
 
+func TestInert(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"plain text is unchanged", "Bash ls -la", "Bash ls -la"},
+		{"newline and tab are kept", "a\nb\tc", "a\nb\tc"},
+		{"ESC is shown, not sent", "a\x1b[2Jb", `a\u001b[2Jb`},
+		{"BEL, CR, BS and DEL are shown", "\a\r\b\x7f", `\u0007\u000d\u0008\u007f`},
+		{"a C1 CSI rune is shown", "x\u009b31m", `x\u009b31m`},
+		{"a raw C1 byte becomes U+FFFD", "x\x9b31m", "x�31m"},
+		{"wide and accented text is unchanged", "日本語 café", "日本語 café"},
+		{"empty stays empty", "", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Inert(tc.in); got != tc.want {
+				t.Errorf("Inert(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestJoinColumnsPadsAndJoinsWithTwoSpaces(t *testing.T) {
 	cols := [][]string{{"a", "bb"}, {"ccc"}}
 	widths := []int{3, 3}

@@ -128,6 +128,7 @@ func (p *Audit) viewEntry(ctx tui.PanelContext) []string {
 	if !ok {
 		return p.viewLogs(ctx)
 	}
+	e = e.inert()
 	bodyW := max(20, ctx.Cols-4)
 	width := ctx.Cols - 2
 
@@ -250,7 +251,7 @@ func (p *Audit) viewLogs(ctx tui.PanelContext) []string {
 		if p.note.level == "bad" {
 			color = tui.Theme.Bad
 		}
-		body = append(body, tui.RenderRow(width, tui.Sg(tui.Truncate(p.note.text, width), color)))
+		body = append(body, tui.RenderRow(width, tui.Sg(tui.Truncate(tui.Inert(p.note.text), width), color)))
 	}
 	if p.editing != "" {
 		body = append(body, tui.RenderRow(width, tui.Sg(p.editing+": ", tui.Theme.Warn))+p.input.View())

@@ -91,19 +91,43 @@ func LaunchTargetPaths(name string) []string {
 	return out
 }
 
+// packageRoot is the directory holding the launcher's own package files, the
+// tree the sandbox grants read access to (and the box mounts at /opt/agent).
+// Inside node_modules that is the package directory itself, however deep the
+// entry point sits (dist/cli, lib/esm, ...); a leaf directory would leave the
+// agent unable to reach the rest of its own package.
 func packageRoot(dir string) string {
+	if root, ok := nodeModulesPackage(dir); ok {
+		return root
+	}
 	for i := 0; i < 4; i++ {
 		base := filepath.Base(dir)
-		parent := filepath.Dir(dir)
 		if base == "bin" || base == "lib" || base == "dist" || base == "build" {
-			dir = parent
+			dir = filepath.Dir(dir)
 			continue
-		}
-
-		if filepath.Base(parent) == "node_modules" || strings.HasPrefix(filepath.Base(parent), "@") {
-			return dir
 		}
 		return dir
 	}
 	return dir
+}
+
+// nodeModulesPackage returns the package directory (node_modules/<name> or
+// node_modules/@scope/<name>) under the innermost node_modules in dir, if any.
+func nodeModulesPackage(dir string) (string, bool) {
+	sep := string(filepath.Separator)
+	parts := strings.Split(filepath.Clean(dir), sep)
+	for i := len(parts) - 2; i >= 0; i-- {
+		if parts[i] != "node_modules" {
+			continue
+		}
+		end := i + 2
+		if strings.HasPrefix(parts[i+1], "@") {
+			end = i + 3
+		}
+		if end > len(parts) {
+			return "", false
+		}
+		return strings.Join(parts[:end], sep), true
+	}
+	return "", false
 }

@@ -159,7 +159,7 @@ func (p *Audit) viewEntry(ctx tui.PanelContext) []string {
 	}
 	head = append(head, tui.Sg("  ← back", tui.Theme.Dim))
 
-	evalText, evalColor := ", ", lipgloss.TerminalColor(nil)
+	evalText, evalColor := "-", lipgloss.TerminalColor(nil)
 	if e.evalMs != nil {
 		evalText = tui.Num(*e.evalMs) + "ms"
 		if *e.evalMs > 500 {
@@ -168,7 +168,7 @@ func (p *Audit) viewEntry(ctx tui.PanelContext) []string {
 	}
 	rule, ruleColor := e.rule, lipgloss.TerminalColor(tui.Theme.Dim)
 	if rule == "" {
-		rule = ", "
+		rule = "-"
 	} else if e.decision != "ALLOW" {
 		ruleColor = tui.Theme.Bad
 	}
@@ -185,13 +185,13 @@ func (p *Audit) viewEntry(ctx tui.PanelContext) []string {
 		tui.RenderRow(width, head...),
 		tui.RenderRow(width,
 			tui.Sg("│ when ", tui.Theme.Dim), tui.Plain(time.UnixMilli(e.at).Format("2006-01-02 15:04:05")),
-			tui.Sg(" │ perm ", tui.Theme.Dim), tui.Plain(orEmDash(e.permission)),
-			tui.Sg(" │ trust ", tui.Theme.Dim), tui.Plain(orEmDash(e.trust)),
+			tui.Sg(" │ perm ", tui.Theme.Dim), tui.Plain(orDash(e.permission)),
+			tui.Sg(" │ trust ", tui.Theme.Dim), tui.Plain(orDash(e.trust)),
 			tui.Sg(" │ eval ", tui.Theme.Dim), tui.Seg{Text: evalText, Fg: evalColor},
-			tui.Sg(" │ agent ", tui.Theme.Dim), tui.Plain(orEmDash(e.agent)),
+			tui.Sg(" │ agent ", tui.Theme.Dim), tui.Plain(orDash(e.agent)),
 			tui.Sg(" │", tui.Theme.Dim)),
 		tui.RenderRow(width,
-			tui.Sg("│ session ", tui.Theme.Dim), tui.Sg(orEmDash(e.session), tui.Theme.Dim),
+			tui.Sg("│ session ", tui.Theme.Dim), tui.Sg(orDash(e.session), tui.Theme.Dim),
 			tui.Sg(" │ rule ", tui.Theme.Dim), tui.Seg{Text: rule, Fg: ruleColor},
 			tui.Sg(" │", tui.Theme.Dim)),
 		tui.PaneTitle("FULL CONTENT", strconv.Itoa(len(content))+" lines"+scrollNote+
@@ -289,9 +289,9 @@ func orAll(s string) string {
 	return s
 }
 
-func orEmDash(s string) string {
+func orDash(s string) string {
 	if s == "" {
-		return ", "
+		return "-"
 	}
 	return s
 }

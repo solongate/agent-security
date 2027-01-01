@@ -4,6 +4,7 @@
 package live
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -32,6 +33,32 @@ func TestNewLiveDefaults(t *testing.T) {
 	b := newLive(tui.Deps{})
 	if a.tok == b.tok {
 		t.Error("two Live instances should receive distinct tokens from nextToken()")
+	}
+}
+
+func TestLiveInspectEmptyFieldsUseDashPlaceholders(t *testing.T) {
+	p := newLive(tui.Deps{})
+	p.inspect = &streamItem{ID: "empty-fields", Tool: "Bash", Decision: "ALLOW"}
+	ctx := tui.PanelContext{Cols: 140, Rows: 20, Now: time.UnixMilli(1_700_000_000_000)}
+	view := strings.Join(p.viewInspect(ctx, 138, ctx.Now.UnixMilli()), "\n")
+	normalized := strings.Join(strings.Fields(view), " ")
+
+	for _, cell := range []string{"perm -", "eval -", "agent -", "session -", "rule -"} {
+		if !strings.Contains(normalized, cell) {
+			t.Errorf("inspector with empty fields = %q, want exact placeholder cell %q", view, cell)
+		}
+	}
+}
+
+func TestLiveFooterNoTopToolsUsesDashPlaceholder(t *testing.T) {
+	p := newLive(tui.Deps{})
+	off := false
+	p.localOn = &off
+	ctx := tui.PanelContext{Cols: 160, Rows: 40, Now: time.UnixMilli(1_700_000_000_000)}
+	view := strings.Join(p.viewMain(ctx, 158, ctx.Now.UnixMilli(), tui.SpinFrames[0]), "\n")
+
+	if !strings.Contains(view, "entries · top - ") {
+		t.Errorf("footer with no tools = %q, want exact placeholder cell %q", view, "entries · top - ")
 	}
 }
 

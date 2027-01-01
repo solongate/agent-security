@@ -37,6 +37,7 @@ var (
 	dlpNotAFileTok = regexp.MustCompile(`^[@{[]`)
 
 	dlpPositionalCmd = regexp.MustCompile(`\b(scp|rsync|sftp)\b`)
+	dlpWordRe        = regexp.MustCompile(`\S+`)
 
 	dlpRemoteTarget = regexp.MustCompile(`^[\w.-]*@?[\w.-]+:`)
 
@@ -349,14 +350,8 @@ func EgressSecretCheck(args map[string]interface{}, sec *shared.Security, cwd st
 		}
 
 		if dlpPositionalCmd.MatchString(lc) {
-			toks := strings.Fields(c)
-			if len(toks) > 1 {
-				for _, tok := range toks[1:] {
-					if strings.HasPrefix(tok, "-") || dlpRemoteTarget.MatchString(tok) {
-						continue
-					}
-					add(strings.TrimPrefix(tok, "@"))
-				}
+			for _, f := range positionalFileCandidates(c) {
+				add(f)
 			}
 		}
 		for _, f := range files {
@@ -385,6 +380,41 @@ func EgressSecretCheck(args map[string]interface{}, sec *shared.Security, cwd st
 		}
 	}
 	return ""
+}
+
+// dlpMaxNameWords caps how many whitespace-separated words positionalFileCandidates
+// joins back into one file name, so a long command cannot make it try a quadratic
+// number of names.
+const dlpMaxNameWords = 8
+
+// positionalFileCandidates returns the names an scp, rsync or sftp command could be
+// sending. By the time the command gets here ExtractPipelines has already stripped its
+// quotes, so scp "my secret.txt" host: reads as two words, my and secret.txt, and
+// neither is the file on disk (#188). Every run of up to dlpMaxNameWords adjacent
+// words is offered as well as each word alone, cut from the command so the original
+// spacing survives, and with backslash-escaped spaces unescaped. A name that does not
+// exist is dropped by the caller's stat, so the extra candidates only cost a lookup.
+func positionalFileCandidates(c string) []string {
+	locs := dlpWordRe.FindAllStringIndex(c, -1)
+	if len(locs) < 2 {
+		return nil
+	}
+	var out []string
+	locs = locs[1:]
+	for i := range locs {
+		for j := i; j < len(locs) && j < i+dlpMaxNameWords; j++ {
+			tok := c[locs[j][0]:locs[j][1]]
+			if strings.HasPrefix(tok, "-") || dlpRemoteTarget.MatchString(tok) {
+				break
+			}
+			name := strings.TrimPrefix(c[locs[i][0]:locs[j][1]], "@")
+			out = append(out, name)
+			if unescaped := strings.ReplaceAll(name, `\ `, " "); unescaped != name {
+				out = append(out, unescaped)
+			}
+		}
+	}
+	return out
 }
 
 type redactSpan struct {

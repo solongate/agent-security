@@ -3,7 +3,10 @@
 
 package tui
 
-import "testing"
+import (
+	"sync"
+	"testing"
+)
 
 func TestTruncate4(t *testing.T) {
 	cases := []struct {
@@ -80,5 +83,40 @@ func TestJoinColumnsLineWiderThanWidthIsNotTruncated(t *testing.T) {
 	out := JoinColumns(cols, widths, 1)
 	if out[0] != "toolong" {
 		t.Errorf("JoinColumns() with a line wider than its column width = %q, want it left unpadded/untruncated", out[0])
+	}
+}
+
+func TestNextTokenIsMonotonicAndUniqueConcurrently(t *testing.T) {
+	first := NextToken()
+	second := NextToken()
+	if first <= 0 || second != first+1 {
+		t.Fatalf("NextToken() sequence = %d, %d; want positive consecutive integers", first, second)
+	}
+
+	const workers = 16
+	const perWorker = 32
+	results := make(chan int, workers*perWorker)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer wg.Done()
+			for j := 0; j < perWorker; j++ {
+				results <- NextToken()
+			}
+		}()
+	}
+	wg.Wait()
+	close(results)
+
+	seen := make(map[int]bool, workers*perWorker)
+	for tok := range results {
+		if tok <= second {
+			t.Fatalf("NextToken() returned non-increasing token %d (<= %d)", tok, second)
+		}
+		if seen[tok] {
+			t.Fatalf("NextToken() returned duplicate token %d", tok)
+		}
+		seen[tok] = true
 	}
 }

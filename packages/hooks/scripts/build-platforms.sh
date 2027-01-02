@@ -17,18 +17,31 @@ version=$(cat "$hooks_dir/VERSION")
 # Same lookup packages/app and the CLI's own update path use: a toolchain
 # `go` itself fetched for a newer go.mod lives in the module cache with no
 # symlink anywhere, so PATH alone is not enough.
-go_bin() {
+#
+# Sets $go to the toolchain found, and $searched to every location checked in
+# order, so that when none works the error can name the paths that were tried
+# rather than only the final PATH fallback.
+searched=''
+note() {
+	searched="${searched:+$searched
+}  $1"
+}
+
+find_go() {
 	if [ -n "${GO_BIN:-}" ]; then
-		printf '%s' "$GO_BIN"
+		note "$GO_BIN (GO_BIN)"
+		go=$GO_BIN
 		return
 	fi
 	for p in "$HOME/go/bin/go" /usr/local/go/bin/go /usr/lib/go/bin/go /opt/homebrew/bin/go /usr/local/bin/go; do
+		note "$p"
 		if [ -x "$p" ]; then
-			printf '%s' "$p"
+			go=$p
 			return
 		fi
 	done
 	cache="$HOME/go/pkg/mod/golang.org"
+	note "$cache/toolchain@*/bin/go"
 	if [ -d "$cache" ]; then
 		# Version sort so go1.10+ ranks above go1.9; reverse for newest first.
 		found=$(find "$cache" -maxdepth 1 -type d -name 'toolchain@*' 2>/dev/null | sort -Vr | while read -r d; do
@@ -38,16 +51,19 @@ go_bin() {
 			fi
 		done)
 		if [ -n "$found" ]; then
-			printf '%s' "$found"
+			go=$found
 			return
 		fi
 	fi
-	printf 'go'
+	note "go (PATH)"
+	go=go
 }
 
-go=$(go_bin)
+find_go
 if ! "$go" version >/dev/null 2>&1; then
-	echo "no Go toolchain on PATH (looked for \`$go\`). Set GO_BIN, or add it:" >&2
+	echo "no Go toolchain found. Searched, in order:" >&2
+	printf '%s\n' "$searched" >&2
+	echo "Set GO_BIN, or add it:" >&2
 	echo "  export PATH=\"\$HOME/.local/opt/go/bin:\$PATH\"" >&2
 	exit 1
 fi

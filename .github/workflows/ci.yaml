@@ -70,7 +70,7 @@ jobs:
 
       # The runner image ships Node; node:test needs no dependencies.
       - name: test
-        run: node --test packages/hooks/opencode-plugin.test.mjs
+        run: node --test packages/hooks/opencode-plugin.test.mjs packages/hooks/scripts/build-platforms.test.mjs
 
   cross:
     name: compile (${{ matrix.goos }}/${{ matrix.goarch }})

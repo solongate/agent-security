@@ -359,21 +359,70 @@ func isArray(v interface{}) bool {
 	return ok
 }
 
+var auditLogReadCommands = map[string]bool{
+	"cat": true, "tail": true, "head": true, "less": true, "more": true,
+	"grep": true, "egrep": true, "fgrep": true, "rg": true,
+	"ls": true, "stat": true, "wc": true, "jq": true,
+}
+
 func bashReadsLocalAuditLog(command string) bool {
+	if strings.ContainsAny(command, ";|&`\r\n<>") || strings.Contains(command, "$(") {
+		return false
+	}
+	fields := strings.Fields(command)
+	if len(fields) < 2 {
+		return false
+	}
+	cmd := filepath.Base(strings.Trim(fields[0], "\"'"))
+	if !auditLogReadCommands[cmd] {
+		return false
+	}
 	dir := filepath.Join(shared.SGDir(), "local-logs")
 	file := filepath.Join(dir, "solongate-audit.jsonl")
 	home, _ := os.UserHomeDir()
-	for _, tok := range strings.Fields(command) {
-		tok = strings.Trim(tok, "\"'`")
-		if home != "" && strings.HasPrefix(tok, "~") {
-			tok = filepath.Join(home, strings.TrimPrefix(tok, "~"))
+	allowsPattern := cmd == "grep" || cmd == "egrep" || cmd == "fgrep" || cmd == "rg" || cmd == "jq"
+	hasAuditTarget := false
+	skipOptArg := false
+	usedPattern := false
+	for _, raw := range fields[1:] {
+		if strings.HasPrefix(raw, "#") {
+			break
+		}
+		if skipOptArg {
+			skipOptArg = false
+			continue
+		}
+		if strings.HasPrefix(raw, "-") {
+			if allowsPattern && (raw == "-e" || raw == "-f" || raw == "--regexp" || raw == "--file") {
+				if raw == "-f" || raw == "--file" {
+					return false
+				}
+				skipOptArg = true
+				usedPattern = true
+			} else if (cmd == "tail" || cmd == "head") && (raw == "-n" || raw == "-c") {
+				skipOptArg = true
+			}
+			continue
+		}
+		tok := strings.Trim(raw, "\"'`")
+		if home != "" && (tok == "~" || strings.HasPrefix(tok, "~/") || strings.HasPrefix(tok, "~\\")) {
+			tok = filepath.Join(home, tok[1:])
 		}
 		clean := filepath.Clean(tok)
 		if clean == dir || clean == file || strings.HasPrefix(clean, dir+string(filepath.Separator)) {
-			return true
+			hasAuditTarget = true
+			continue
 		}
+		if allowsPattern && !usedPattern &&
+			!filepath.IsAbs(tok) && !strings.HasPrefix(tok, "~") &&
+			!strings.HasPrefix(tok, "./") && !strings.HasPrefix(tok, "../") &&
+			!strings.HasPrefix(tok, "$") {
+			usedPattern = true
+			continue
+		}
+		return false
 	}
-	return false
+	return hasAuditTarget
 }
 
 func cloneMap(m map[string]interface{}) map[string]interface{} {

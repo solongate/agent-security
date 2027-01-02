@@ -26,4 +26,4 @@ for m in guard policy shared sandbox core cli tui app crypto; do
 done
 
 echo "== packages/hooks =="
-node --test packages/hooks/opencode-plugin.test.mjs
+node --test packages/hooks/opencode-plugin.test.mjs packages/hooks/scripts/build-platforms.test.mjs

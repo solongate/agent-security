@@ -18,6 +18,42 @@ func TestDefaultBoxRuntimeIsNonEmpty(t *testing.T) {
 	}
 }
 
+func TestDefaultBoxRuntimeMatchesSharedRuntimeRead(t *testing.T) {
+	readSet := map[string]bool{}
+	for _, p := range DefaultRuntimeRead() {
+		readSet[p] = true
+	}
+	boxSet := map[string]bool{}
+	for _, p := range DefaultBoxRuntime() {
+		boxSet[p] = true
+		if !readSet[p] {
+			t.Errorf("DefaultBoxRuntime() includes %q, which is missing from DefaultRuntimeRead()", p)
+		}
+	}
+
+	for _, p := range []string{"/etc/pki", "/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/ld.so.conf.d"} {
+		if !boxSet[p] {
+			t.Errorf("DefaultBoxRuntime() is missing shared runtime path %q", p)
+		}
+	}
+
+	for _, p := range []string{"/opt", "/proc/self", "/sys/devices/system/cpu"} {
+		if !readSet[p] {
+			t.Errorf("DefaultRuntimeRead() is missing Landlock path %q", p)
+		}
+		if boxSet[p] {
+			t.Errorf("DefaultBoxRuntime() should intentionally omit %q", p)
+		}
+	}
+
+	// Mutating a returned slice must not affect subsequent calls.
+	first := DefaultBoxRuntime()
+	first[0] = "/mutated"
+	if got := DefaultBoxRuntime()[0]; got == "/mutated" {
+		t.Error("DefaultBoxRuntime() returned a shared backing slice")
+	}
+}
+
 func TestBoxAvailableMatchesBwrapPresence(t *testing.T) {
 	_, lookErr := exec.LookPath("bwrap")
 	err := BoxAvailable()

@@ -15,13 +15,9 @@ import (
 )
 
 func DefaultBoxRuntime() []string {
-	return []string{
-
-		"/usr", "/bin", "/lib", "/lib64", "/sbin",
-
-		"/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/localtime",
-		"/etc/ssl", "/etc/ca-certificates",
-	}
+	// Intentionally reuses defaultBaseRuntimeRead() without Landlock's extra
+	// /opt, /proc/self, and /sys/devices/system/cpu paths (see sandbox.go).
+	return defaultBaseRuntimeRead()
 }
 
 func BoxAvailable() error {

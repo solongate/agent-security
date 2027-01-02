@@ -40,17 +40,31 @@ type Report struct {
 
 var ErrUnsupported = errors.New("no OS-level confinement is implemented for this platform")
 
-func DefaultRuntimeRead() []string {
+// defaultBaseRuntimeRead returns system paths required by both Landlock and
+// the bubblewrap box (binaries, shared libraries, TLS roots, and dynamic
+// linker config).
+func defaultBaseRuntimeRead() []string {
 	return []string{
-
-		"/usr", "/bin", "/lib", "/lib64", "/sbin", "/opt",
+		"/usr", "/bin", "/lib", "/lib64", "/sbin",
 
 		"/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf",
 		"/etc/localtime", "/etc/ssl", "/etc/pki", "/etc/ca-certificates",
 		"/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/ld.so.conf.d",
-
-		"/proc/self", "/sys/devices/system/cpu",
 	}
+}
+
+func DefaultRuntimeRead() []string {
+	return append(
+		defaultBaseRuntimeRead(),
+		// These are intentionally excluded from DefaultBoxRuntime():
+		// - /opt exposes unrelated host software and would block bwrap from
+		//   creating /opt/agent if it does not already exist on the host.
+		// - /proc/self is replaced by bwrap's fresh PID-namespace --proc /proc.
+		// - /sys/devices/system/cpu is omitted so the closed box mounts no /sys.
+		"/opt",
+		"/proc/self",
+		"/sys/devices/system/cpu",
+	)
 }
 
 func DefaultRuntimeWrite() []string { return nil }
